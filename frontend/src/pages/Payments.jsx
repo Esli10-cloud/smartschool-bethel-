@@ -415,7 +415,7 @@ export default function Payments() {
   const [payInscription, setPayInscription] = useState(true);
   const [payPaperRame, setPayPaperRame] = useState(false);
   const [payDortoir, setPayDortoir] = useState(false);
-  const [alreadyPaidDortoirHistory, setAlreadyPaidDortoirHistory] = useState(false);
+  const [alreadyPaidDortoirHistory, setAlreadyPaidDortoirHistory] = useState(0);
   const [examSelections, setExamSelections] = useState([]);
   // Gestion indépendante des quantités pour les tenues
   const [uniformQuantities, setUniformQuantities] = useState({
@@ -792,7 +792,8 @@ const resteAPayer = Math.max(0, (totalScolariteFixe + totalInscription + totalRa
       reste_a_payer: resteAPayer,
       paye_inscription: !hasIndependentAnnexSelection && payInscription && !alreadyPaidInscriptionHistory,
       paye_rame: !hasIndependentAnnexSelection && payPaperRame && !alreadyPaidRameHistory,
-      paye_dortoir: payDortoir && !alreadyPaidDortoirHistory,
+      paye_dortoir: (Number(payDortoir) > 0 || alreadyPaidDortoirHistory) ? true : false,
+montant_dortoir: Number(payDortoir) || 0,
       notes: finalNotes,
     };
 
@@ -1111,27 +1112,43 @@ const resteAPayer = Math.max(0, (totalScolariteFixe + totalInscription + totalRa
     resteArgent -= payeT2;
     const payeT3 = Math.min(resteArgent, v3);
 
-    // 4. Calcul du montant des tenues
-    let montantTenues = 0;
-    const uniformDetails = getUniformDetailsFromNotes(allStPays.map(p => p.notes).join(" "));
-    if (uniformDetails.length > 0) {
-      montantTenues = uniformDetails.reduce((sum, item) => sum + item.total, 0);
-    }
-    
-   
-    return { 
-      ...st, 
-      totalPaye, 
-      totalExigibleSt, 
-      reste, 
-      payeT1, payeT2, payeT3, 
-      hasInscription, 
+    // 4. Montants réels : Tenues, Dortoir et Frais de Dossier
+    const montantTenues = allStPays.reduce((sum, p) => {
+      if (!isUniformPayment(p)) return sum;
+      const details = getUniformDetailsFromNotes(p.notes || "");
+      const detailsSum = details.reduce((acc, item) => acc + item.total, 0);
+      return sum + (detailsSum > 0 ? detailsSum : parseInt(p.amount || p.montant || 0, 10));
+    }, 0);
+
+    const montantDortoir = allStPays.reduce((sum, p) => {
+      if (!isDortoirPayment(p) && !p.paye_dortoir) return sum;
+      return sum + (parseInt(p.amount || p.montant || 0, 10) || EXTRA_FEES.DORTOIR_FEE);
+    }, 0);
+
+    const montantDossier = allStPays.reduce((sum, p) => {
+      if (!isExamPayment(p)) return sum;
+      const details = getExamDetailsFromNotes(p.notes || "");
+      const detailsSum = details.reduce((acc, item) => acc + item.total, 0);
+      return sum + (detailsSum > 0 ? detailsSum : parseInt(p.amount || p.montant || 0, 10));
+    }, 0);
+
+     hasDortoir = montantDortoir > 0;
+     hasDossier = montantDossier > 0;
+
+    return {
+      ...st,
+      totalPaye,
+      totalExigibleSt,
+      reste,
+      payeT1, payeT2, payeT3,
+      hasInscription,
       hasRame,
       hasDortoir,
       hasDossier,
-      montantTenues
+      montantTenues,
+      montantDortoir,
+      montantDossier
     };
-  });
 
   // ✅ Filtrer par classe et par recherche (avec tri par classe)
   const filteredImpayes = studentsStatusMap.filter(s => {
@@ -1820,22 +1837,30 @@ const resteAPayer = Math.max(0, (totalScolariteFixe + totalInscription + totalRa
                           <th style={{ border: "1px solid #000", padding: "8px", width: "30%" }}>Statut</th>
                         </tr>
                       </thead>
-                      <tbody>
-                        {filteredImpayes.map((st, index) => (
-                          <tr key={st.id} style={{ borderBottom: "1px solid #000" }}>
-                            <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>{index + 1}</td>
-                            <td style={{ border: "1px solid #000", padding: "8px", fontWeight: "bold" }}>{st.nom} {st.prenom}</td>
-                            <td style={{ border: "1px solid #000", padding: "8px" }}>{st.classe}</td>
-                            <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>
-                              {viewMode === "tenues" && (st.montantTenues > 0 ? `Payé : ${st.montantTenues.toLocaleString()} F` : "Non payé")}
-                              {viewMode === "dortoir" && (st.hasDortoir ? "✅ Oui" : "❌ Non")}
-                              {viewMode === "dossier" && (st.hasDossier ? "✅ Oui" : "❌ Non")}
-                            </td>
-                          </tr>
+                                            <tbody>
+                        {filteredImpays
+                          .filter(st => {
+                            if (viewMode === "dortoir") return st.hasDortoir;
+                            if (viewMode === "dossier") return st.hasDossier;
+                            return true;
+                          })
+                          .map((st, index) => (
+                            <tr key={st.id} style={{ borderBottom: "1px solid #000" }}>
+                              <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>{index + 1}</td>
+                              <td style={{ border: "1px solid #000", padding: "8px", fontWeight: "bold" }}>{st.nom} {st.prenom}</td>
+                              <td style={{ border: "1px solid #000", padding: "8px" }}>{st.classe}</td>
+                              <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>
+                                {viewMode === "tenues" && (st.montantTenues > 0 ? `Payé : ${st.montantTenues.toLocaleString()} F` : "Non payé")}
+                               {viewMode === "dortoir" && (
+  st.montant_dortoir > 0 
+    ? `✅ Payé : ${st.montant_dortoir.toLocaleString()} F` 
+    : (st.hasDortoir ? `✅ Payé : 35 000 F` : "❌ Non")
+)}
+                                {viewMode === "dossier" && (st.hasDossier ? `✅ Payé : ${EXTRA_FEES.DOSSIER_FEE ? EXTRA_FEES.DOSSIER_FEE.toLocaleString() + ' F' : 'Oui'}` : "❌ Non")}
+                              </td>
+                            </tr>
                         ))}
                       </tbody>
-                    </table>
-                  )}
                 </div>
               </div>
             </div>
@@ -2263,12 +2288,14 @@ const resteAPayer = Math.max(0, (totalScolariteFixe + totalInscription + totalRa
   border: alreadyPaidDortoirHistory ? "1px solid #cbd5e1" : "1px solid #fde68a",
   opacity: alreadyPaidDortoirHistory ? 0.7 : 1
 }}>
-  <input 
-    type="checkbox" 
-    checked={alreadyPaidDortoirHistory || payDortoir} 
-    disabled={alreadyPaidDortoirHistory}
-    onChange={(e) => setPayDortoir(e.target.checked)} 
-  />
+  <input
+  type="number"
+  placeholder="Montant versé pour le dortoir"
+  value={payDortoir === false ? "" : payDortoir} 
+  disabled={alreadyPaidDortoirHistory}
+  onChange={(e) => setPayDortoir(Number(e.target.value))}
+  style={{ padding: "8px", borderRadius: "6px", border: "1px solid #ccc", width: "100%", marginTop: "5px" }}
+/>
   <span>
     <strong>Option Dortoir / Internat (+35 000 CFA)</strong>
     {alreadyPaidDortoirHistory ? (
@@ -2684,4 +2711,4 @@ const dejaPaye = Math.max(0, totalEncaisse - totalAnnexesPayees);
 
   </div>
 );
-}     
+} 
