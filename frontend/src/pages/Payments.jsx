@@ -1861,6 +1861,7 @@ montant_dortoir: Number(payDortoir) || 0,
                             </tr>
                         ))}
                       </tbody>
+                      </table>
                 </div>
               </div>
             </div>
