@@ -1865,7 +1865,6 @@ montant_dortoir: Number(payDortoir) || 0,
  </table>
 </div>
 </div>
-</div>
 )}       
           {activeTab === "exonerations" && (
             <div>
