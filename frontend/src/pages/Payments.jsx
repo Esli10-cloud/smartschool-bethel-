@@ -1864,10 +1864,9 @@ montant_dortoir: Number(payDortoir) || 0,
     </tbody>
  </table>
 </div>
-)}
-
-            
-
+</div>
+</div>
+)}       
           {activeTab === "exonerations" && (
             <div>
               <h2 style={{ marginBottom: "8px" }}>Gestion des Bourses et Exonérations / Remises</h2>
