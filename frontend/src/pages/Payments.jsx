@@ -1828,44 +1828,42 @@ montant_dortoir: Number(payDortoir) || 0,
                       </div>
                     ))
                   ) : (
-                    <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", fontSize: "12px", tableLayout: "fixed" }}>
-                      <thead>
-                        <tr style={{ background: "#f1f5f9" }}>
-                          <th style={{ border: "1px solid #000", padding: "8px", width: "10%" }}>N°</th>
-                          <th style={{ border: "1px solid #000", padding: "8px", width: "40%" }}>Noms Prénoms</th>
-                          <th style={{ border: "1px solid #000", padding: "8px", width: "20%" }}>Classe</th>
-                          <th style={{ border: "1px solid #000", padding: "8px", width: "30%" }}>Statut</th>
-                        </tr>
-                      </thead>
-                                            <tbody>
-                        {filteredImpays
-                          .filter(st => {
-                            if (viewMode === "dortoir") return st.hasDortoir;
-                            if (viewMode === "dossier") return st.hasDossier;
-                            return true;
-                          })
-                          .map((st, index) => (
-                            <tr key={st.id} style={{ borderBottom: "1px solid #000" }}>
-                              <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>{index + 1}</td>
-                              <td style={{ border: "1px solid #000", padding: "8px", fontWeight: "bold" }}>{st.nom} {st.prenom}</td>
-                              <td style={{ border: "1px solid #000", padding: "8px" }}>{st.classe}</td>
-                              <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>
-                                {viewMode === "tenues" && (st.montantTenues > 0 ? `Payé : ${st.montantTenues.toLocaleString()} F` : "Non payé")}
-                               {viewMode === "dortoir" && (
-  st.montant_dortoir > 0 
-    ? `✅ Payé : ${st.montant_dortoir.toLocaleString()} F` 
-    : (st.hasDortoir ? `✅ Payé : 35 000 F` : "❌ Non")
-)}
-                                {viewMode === "dossier" && (st.hasDossier ? `✅ Payé : ${EXTRA_FEES.DOSSIER_FEE ? EXTRA_FEES.DOSSIER_FEE.toLocaleString() + ' F' : 'Oui'}` : "❌ Non")}
-                              </td>
-                            </tr>
-                        ))}
-                      </tbody>
-                      </table>
-                </div>
-              </div>
-            </div>
-          )}
+                   <div style={{ overflowX: "auto", marginTop: "10px" }}>
+  <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", fontSize: "12px", tableLayout: "fixed" }}>
+    <thead>
+      <tr style={{ background: "#f1f5f9" }}>
+        <th style={{ border: "1px solid #000", padding: "8px", width: "10%" }}>N°</th>
+        <th style={{ border: "1px solid #000", padding: "8px", width: "40%" }}>Noms Prénoms</th>
+        <th style={{ border: "1px solid #000", padding: "8px", width: "20%" }}>Classe</th>
+        <th style={{ border: "1px solid #000", padding: "8px", width: "30%" }}>Statut</th>
+      </tr>
+    </thead>
+    <tbody>
+      {filteredImpays
+        .filter(st => {
+          if (viewMode === "dortoir") return st.hasDortoir;
+          if (viewMode === "dossier") return st.hasDossier;
+          return true;
+        })
+        .map((st, index) => (
+          <tr key={st.id} style={{ borderBottom: "1px solid #000" }}>
+            <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>{index + 1}</td>
+            <td style={{ border: "1px solid #000", padding: "8px", fontWeight: "bold" }}>{st.nom} {st.prenom}</td>
+            <td style={{ border: "1px solid #000", padding: "8px" }}>{st.classe}</td>
+            <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>
+              {viewMode === "tenues" && (st.montantTenues > 0 ? `Payé : ${st.montantTenues.toLocaleString()} F` : "Non payé")}
+              {viewMode === "dortoir" && (
+                st.montant_dortoir > 0 
+                  ? `✅ Payé : ${st.montant_dortoir.toLocaleString()} F` 
+                  : (st.hasDortoir ? `✅ Payé : 35 000 F` : "❌ Non")
+              )}
+              {viewMode === "dossier" && (st.hasDossier ? `✅ Payé : ${EXTRA_FEES.DOSSIER_FEE ? EXTRA_FEES.DOSSIER_FEE.toLocaleString() + ' F' : 'Oui'}` : "❌ Non")}
+            </td>
+          </tr>
+      ))}
+    </tbody>
+  </table>
+</div>
 
             
 
