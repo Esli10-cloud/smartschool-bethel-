@@ -1091,8 +1091,8 @@ montant_dortoir: Number(payDortoir) || 0,
     const allStPays = payments.filter(p => String(p.student_id) === String(st.id) && !p.is_cancelled);
     const hasInscription = allStPays.some(p => p.paye_inscription === true);
     const hasRame = allStPays.some(p => p.paye_rame === true);
-    const hasDortoir = allStPays.some(p => p.paye_dortoir === true || (p.notes && p.notes.includes("Dortoir")));
-    const hasDossier = allStPays.some(p => p.notes && p.notes.includes("Dossiers:"));
+    let hasDortoir = allStPays.some(p => p.paye_dortoir === true || (p.notes && p.notes.includes("Dortoir")));
+    let hasDossier = allStPays.some(p => p.notes && p.notes.includes("Dossiers:"));
 
     // 2. Calcul du reste en déduisant les frais annexes DÉJÀ payés
     const totalExigibleSt = fDetails.total + EXTRA_FEES.INSCRIPTION_FEE + EXTRA_FEES.PAPER_RAME_FEE;
@@ -1149,7 +1149,8 @@ montant_dortoir: Number(payDortoir) || 0,
       montantDortoir,
       montantDossier
     };
-
+});
+const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste || 0), 0);
   // ✅ Filtrer par classe et par recherche (avec tri par classe)
   const filteredImpayes = studentsStatusMap.filter(s => {
     const sClasse = s.classe ? s.classe.trim().toUpperCase() : "";
@@ -1839,40 +1840,47 @@ montant_dortoir: Number(payDortoir) || 0,
       </tr>
     </thead>
     <tbody>
-      {filteredImpays
+      {filteredImpayes
         .filter(st => {
           if (viewMode === "dortoir") return st.hasDortoir;
           if (viewMode === "dossier") return st.hasDossier;
           return true;
         })
         .map((st, index) => (
-          <tr key={st.id} style={{ borderBottom: "1px solid #000" }}>
-            <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>{index + 1}</td>
-            <td style={{ border: "1px solid #000", padding: "8px", fontWeight: "bold" }}>{st.nom} {st.prenom}</td>
-            <td style={{ border: "1px solid #000", padding: "8px" }}>{st.classe}</td>
-            <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>
-              {viewMode === "tenues" && (st.montantTenues > 0 ? `Payé : ${st.montantTenues.toLocaleString()} F` : "Non payé")}
-              {viewMode === "dortoir" && (
-                st.montant_dortoir > 0 
-                  ? `✅ Payé : ${st.montant_dortoir.toLocaleString()} F` 
-                  : (st.hasDortoir ? `✅ Payé : 35 000 F` : "❌ Non")
-              )}
-              {viewMode === "dossier" && (st.hasDossier ? `✅ Payé : ${EXTRA_FEES.DOSSIER_FEE ? EXTRA_FEES.DOSSIER_FEE.toLocaleString() + ' F' : 'Oui'}` : "❌ Non")}
-            </td>
-          </tr>
-      ))}
-    </tbody>
- </table>
-</div>
-</div>
-)}       
-          {activeTab === "exonerations" && (
-            <div>
-              <h2 style={{ marginBottom: "8px" }}>Gestion des Bourses et Exonérations / Remises</h2>
-              <p style={{ color: "#64748b", fontSize: "13px", marginBottom: "20px" }}>
-                Attribuez une réduction exceptionnelle qui sera déduite du total exigible de l'élève.
-              </p>
+      <tr key={st.id} style={{ borderBottom: "1px solid #000" }}>
+  <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>{index + 1}</td>
+  <td style={{ border: "1px solid #000", padding: "8px", fontWeight: "bold" }}>{st.nom} {st.prenom}</td>
+  <td style={{ border: "1px solid #000", padding: "8px" }}>{st.classe}</td>
+  <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>
+    {viewMode === "tenues" && (
+      st.montantTenues > 0 ? `Payé : ${st.montantTenues.toLocaleString()} F` : "Non payé"
+    )}
+    {viewMode === "dortoir" && (
+      st.montantDortoir > 0
+        ? `✅ Payé : ${st.montantDortoir.toLocaleString()} F`
+        : (st.hasDortoir ? `✅ Payé : 35 000 F` : "❌ Non")
+    )}
+    {viewMode === "dossier" && (
+      st.montantDossier > 0
+        ? `✅ Payé : ${st.montantDossier.toLocaleString()} F`
+        : (st.hasDossier
+            ? `✅ Payé : ${EXTRA_FEES.DOSSIER_FEE ? EXTRA_FEES.DOSSIER_FEE.toLocaleString() + " F" : "Oui"}`
+            : "❌ Non")
+    )}
+  </td>
+</tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+)}
+    </div>
+              </div>
+            </div>
+  )}
 
+  {activeTab === "exonerations" && (
+    <div>
               <div style={{ background: "white", borderRadius: "12px", border: "1px solid #e2e8f0", overflow: "hidden" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse" }}>
                   <thead>
