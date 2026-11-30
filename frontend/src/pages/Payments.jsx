@@ -225,6 +225,32 @@ const getResteDortoir = (recu, tousLesPaiements) => {
   return Math.max(0, EXTRA_FEES.DORTOIR_FEE - avant - getDortoirAmount(recu));
 };
 
+// ✅ Affectés BEP 1 / BEP 2 Génie Civil uniquement : 100 000 F au 1er versement, puis reste libre
+const isAffecteBepGenieCivil = (student) => {
+  const cls = String(student?.classe || "").toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return student?.is_affecte_etat === true && /\bBEP\s*[12](?!\d)/.test(cls) && cls.includes("GENIE CIVIL");
+};
+const BEP_GC_AFFECTE = { total: 130000, v1: 100000 };
+
+// Répartition selon les paiements réels : 100 000 F, puis 2e versement, puis le 3e
+const repartirBepGcAffecte = (paiements, totalDu) => {
+  const v1 = Math.min(BEP_GC_AFFECTE.v1, totalDu);
+  let payeT1 = 0, payeT2 = 0, payeT3 = 0;
+  [...paiements].sort((a, b) => Number(a.id) - Number(b.id)).forEach((p) => {
+    const frais = (p.paye_inscription ? EXTRA_FEES.INSCRIPTION_FEE : 0) + (p.paye_rame ? EXTRA_FEES.PAPER_RAME_FEE : 0);
+    let argent = Math.max(0, (parseInt(p.amount || p.montant || 0, 10) || 0) - frais);
+    argent = Math.min(argent, totalDu - payeT1 - payeT2 - payeT3);
+    const pourT1 = Math.min(argent, v1 - payeT1);
+    payeT1 += pourT1;
+    argent -= pourT1;
+    if (argent > 0) {
+      if (payeT2 === 0) payeT2 = argent;
+      else payeT3 += argent;
+    }
+  });
+  return { payeT1, payeT2, payeT3 };
+};
+
 const formatNomPrenom = (nom = "", prenom = "") => {
   const nomFormatted = nom.trim().toUpperCase();
   const prenomFormatted = prenom
@@ -634,7 +660,9 @@ export default function Payments() {
     let tr1 = 100000, tr2 = 25000, tr3 = 25000;
 
           if (isAffected) {
-      if (cls.includes("ACC") || cls.includes("COMPTA") || cls.includes("AB3") || cls.includes("G2")) {
+      if (isAffecteBepGenieCivil(student)) {
+        tr1 = BEP_GC_AFFECTE.v1; tr2 = BEP_GC_AFFECTE.total - BEP_GC_AFFECTE.v1; tr3 = 0; baseTotal = BEP_GC_AFFECTE.total;
+      } else if (cls.includes("ACC") || cls.includes("COMPTA") || cls.includes("AB3") || cls.includes("G2")) {
         tr1 = 25000; tr2 = 12500; tr3 = 12500; baseTotal = 50000;
       } else if (cls.includes("CAP") || cls.includes("AP")) {
         tr1 = 50000; tr2 = 25000; tr3 = 25000; baseTotal = 100000;
@@ -1219,11 +1247,14 @@ const resteAPayer = Math.max(0, totalAttendu - totalDejaPaye - deductionScolarit
     const v3 = exactInstallments.v3 || 0;
 
     let resteArgent = scolaritePure;
-    const payeT1 = Math.min(resteArgent, v1);
+    let payeT1 = Math.min(resteArgent, v1);
     resteArgent -= payeT1;
-    const payeT2 = Math.min(resteArgent, v2);
+    let payeT2 = Math.min(resteArgent, v2);
     resteArgent -= payeT2;
-    const payeT3 = Math.min(resteArgent, v3);
+    let payeT3 = Math.min(resteArgent, v3);
+    if (isAffecteBepGenieCivil(st)) {
+      ({ payeT1, payeT2, payeT3 } = repartirBepGcAffecte(stPays, fDetails.total));
+    }
 
     // 4. Montants réels : Tenues, Dortoir et Frais de Dossier
     const montantTenues = allStPays.reduce((sum, p) => {
@@ -2495,9 +2526,10 @@ const matchedFees = getExactInstallments(
   totalScolariteFixe
 );
 
-const v1 = feeInfo.installments?.v1 || matchedFees.v1;
-const v2 = feeInfo.installments?.v2 || matchedFees.v2;
-const v3 = feeInfo.installments?.v3 || matchedFees.v3;
+const resteLibre = isAffecteBepGenieCivil(currentStudent);
+const v1 = resteLibre ? Math.min(BEP_GC_AFFECTE.v1, feeInfo.total) : (feeInfo.installments?.v1 || matchedFees.v1);
+const v2 = resteLibre ? feeInfo.total - v1 : (feeInfo.installments?.v2 || matchedFees.v2);
+const v3 = resteLibre ? 0 : (feeInfo.installments?.v3 || matchedFees.v3);
   
 // Calcule uniquement ce qui a été versé pour la scolarité pure
 const registrationFeePaid = currentStudent?.registration_fee_paid ? 5000 : 0;
@@ -2510,6 +2542,7 @@ const dejaPaye = scolaritePurePayee;
   // Vérification du statut de chaque tranche
   const isV1Done = dejaPaye >= v1;
   const isV2Done = dejaPaye >= (v1 + v2);
+  const resteLibreAPayer = Math.max(0, v1 + v2 - Math.max(dejaPaye, v1));
   const isV3Done = dejaPaye >= totalScolariteFixe;
 
   const handleSelectInstallment = (amount, isDone) => {
@@ -2553,7 +2586,7 @@ const dejaPaye = scolaritePurePayee;
 
         {/* 2ème Versement */}
         <div 
-          onClick={() => handleSelectInstallment(v2, isV2Done)}
+          onClick={() => { if (!resteLibre) handleSelectInstallment(v2, isV2Done); }}
           style={{ 
             padding: '8px', 
             borderRadius: '6px', 
@@ -2566,14 +2599,14 @@ const dejaPaye = scolaritePurePayee;
           }}
           title={isV2Done ? "Tranche déjà réglée" : "Cliquer pour verser ce montant"}
         >
-          <span style={{ display: 'block', fontWeight: 'bold' }}>2e Versement</span>
+          <span style={{ display: 'block', fontWeight: 'bold' }}>{resteLibre ? '2e et 3e Versements' : '2e Versement'}</span>
           <span style={{ display: 'block', color: '#64748b', fontSize: '10px' }}>
-            {isV2Done ? '✓ Payé' : '(Fin Nov)'}
+            {isV2Done ? '✓ Payé' : resteLibre ? '(Montants libres)' : '(Fin Nov)'}
           </span>
-          <span style={{ fontWeight: '600', color: isV2Done ? '#166534' : '#1e40af' }}>{v2.toLocaleString()} F</span>
+          <span style={{ fontWeight: '600', color: isV2Done ? '#166534' : '#1e40af' }}>{resteLibre ? `Reste : ${resteLibreAPayer.toLocaleString()} F` : `${v2.toLocaleString()} F`}</span>
         </div>
 
-        {/* 3ème Versement */}
+        {!resteLibre && (
         <div 
           onClick={() => handleSelectInstallment(v3, isV3Done)}
           style={{ 
@@ -2594,6 +2627,7 @@ const dejaPaye = scolaritePurePayee;
           </span>
           <span style={{ fontWeight: '600', color: isV3Done ? '#166534' : '#1e40af' }}>{v3.toLocaleString()} F</span>
         </div>
+        )}
 
       </div>
     </div>
