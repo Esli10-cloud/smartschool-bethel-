@@ -187,6 +187,44 @@ const getExamDetailsFromNotes = (notes = "") => {
     .filter(Boolean);
 };
 
+// ✅ Supabase limite le nombre de lignes par réponse : on charge tout, bloc par bloc
+const fetchAllRows = async (table, columns, orderColumn) => {
+  const rows = [];
+  while (true) {
+    let query = supabase.from(table).select(columns);
+    if (orderColumn !== "id") query = query.order(orderColumn, { ascending: false });
+    const { data, error } = await query
+      .order("id", { ascending: false })
+      .range(rows.length, rows.length + 999);
+    if (error) return { data: null, error };
+    if (!data || data.length === 0) return { data: rows, error: null };
+    rows.push(...data);
+  }
+};
+
+// ✅ Argent du dortoir contenu dans un paiement (avance ou paiement complet)
+const getDortoirAmount = (p) => {
+  const montantSaisi = Number(p?.montant_dortoir) || 0;
+  if (montantSaisi > 0) return montantSaisi;
+  if (!isDortoirPayment(p)) return 0;
+  // Ancien paiement sans montant_dortoir : on retire les tenues et les dossiers
+  const autres = [...getUniformDetailsFromNotes(p.notes || ""), ...getExamDetailsFromNotes(p.notes || "")]
+    .reduce((acc, item) => acc + item.total, 0);
+  return Math.max(0, (parseInt(p.amount || p.montant || 0, 10) || 0) - autres);
+};
+
+// ✅ Reste du dortoir au moment d'un reçu donné
+const getResteDortoir = (recu, tousLesPaiements) => {
+  const avant = tousLesPaiements
+    .filter(p =>
+      String(p.student_id) === String(recu.student_id) &&
+      p.academic_year === recu.academic_year &&
+      !p.is_cancelled &&
+      Number(p.id) < Number(recu.id))
+    .reduce((sum, p) => sum + getDortoirAmount(p), 0);
+  return Math.max(0, EXTRA_FEES.DORTOIR_FEE - avant - getDortoirAmount(recu));
+};
+
 const formatNomPrenom = (nom = "", prenom = "") => {
   const nomFormatted = nom.trim().toUpperCase();
   const prenomFormatted = prenom
@@ -363,6 +401,10 @@ export default function Payments() {
   const [students, setStudents] = useState([]);
   const [payments, setPayments] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
+  // ✅ Élèves qui ont apporté la rame physique (aucun argent en caisse)
+  const [rameApportees, setRameApportees] = useState([]);
+  const [rameDisponible, setRameDisponible] = useState(false);
+  const [isSavingRame, setIsSavingRame] = useState(false);
     const [searchTermAudit, setSearchTermAudit] = useState("");
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState(null);
@@ -484,15 +526,13 @@ export default function Payments() {
           });
         }
 
-        const { data: stData, error: stErr } = await supabase
-          .from("students")
-          .select("id, matricule, nom, prenom, classe, is_affecte_etat, created_at");
+        const { data: stData, error: stErr } = await fetchAllRows(
+          "students", "id, matricule, nom, prenom, classe, is_affecte_etat, created_at", "id"
+        );
 
         if (stErr) throw stErr;
 
-        const { data: payData, error: payErr } = await supabase
-          .from("payments")
-          .select(`
+        const { data: payData, error: payErr } = await fetchAllRows("payments", `
             *,
             students(
               id,
@@ -503,8 +543,7 @@ export default function Payments() {
               is_affecte_etat,
               created_at
             )
-          `)
-          .order("created_at", { ascending: false });
+          `, "created_at");
 
         if (payErr) throw payErr;
 
@@ -519,6 +558,15 @@ export default function Payments() {
         if (stData) setStudents(stData);
         if (payData) setPayments(payData);
         if (logData) setAuditLogs(logData);
+
+        const { data: rameData, error: rameErr } = await fetchAllRows("rame_apportee", "*", "id");
+        if (rameErr) {
+          console.error("Erreur de chargement des rames apportées :", rameErr);
+          setErrorMessage("Les rames apportées n'ont pas pu être chargées : les montants « Reste » peuvent être faux.");
+        } else {
+          setRameApportees(rameData);
+          setRameDisponible(true);
+        }
       } catch (err) {
         console.error("Erreur de chargement Supabase :", err);
         setErrorMessage("Impossible de charger les données depuis le serveur. Vérifiez votre connexion internet.");
@@ -540,15 +588,15 @@ export default function Payments() {
 
     const alreadyPaidInscription = studentPayments.some(p => p.paye_inscription === true);
     const alreadyPaidRame = studentPayments.some(p => p.paye_rame === true);
-    const hasDortoir = studentPayments.some(p => p.paye_dortoir === true);
+    const dortoirDejaPaye = studentPayments.reduce((sum, p) => sum + getDortoirAmount(p), 0);
 
     // On met à jour le state global (déclaré plus haut avec useState)
-    setAlreadyPaidDortoirHistory(hasDortoir);
+    setAlreadyPaidDortoirHistory(dortoirDejaPaye);
 
     // Si déjà payé, on décoche par défaut pour éviter de les compter
     setPayInscription(!alreadyPaidInscription);
     setPayPaperRame(alreadyPaidRame ? false : false);
-    if (hasDortoir) setPayDortoir(false);
+    setPayDortoir(false);
   }
 }, [selectedStudentId, academicYear, payments]);
  
@@ -645,10 +693,52 @@ export default function Payments() {
   const alreadyPaidRameHistory = activeStudentPayments.some(p => p.paye_rame === true);
 
   const totalInscription = (payInscription && !alreadyPaidInscriptionHistory) ? EXTRA_FEES.INSCRIPTION_FEE : 0;
-  const totalRame = (payPaperRame && !alreadyPaidRameHistory) ? EXTRA_FEES.PAPER_RAME_FEE : 0;
+  const findRameApportee = (studentId) =>
+    rameApportees.find(r => String(r.student_id) === String(studentId) && r.academic_year === academicYear);
+  const rameDejaApportee = Boolean(selectedStudentId && findRameApportee(selectedStudentId));
+
+  // ✅ Marquer (ou retirer) « Rame apportée » sans créer de paiement
+  const toggleRameApportee = async () => {
+    if (isSavingRame || !selectedStudent || !rameDisponible) return;
+    const existante = findRameApportee(selectedStudentId);
+    const nomEleve = `${selectedStudent.nom || ""} ${selectedStudent.prenom || ""}`;
+    const question = existante
+      ? `Retirer « Rame apportée » pour ${nomEleve} (${academicYear}) ?`
+      : `Confirmer : ${nomEleve} a apporté sa rame (${academicYear}) ? Aucun paiement ne sera créé.`;
+    if (!window.confirm(question)) return;
+    setIsSavingRame(true);
+    try {
+      if (existante) {
+        const { data, error } = await supabase.from("rame_apportee").delete().eq("id", existante.id).select();
+        if (error) throw error;
+        if (!data || data.length === 0) throw new Error("Suppression non effectuée (droits ou donnée déjà retirée). Actualisez la page.");
+        setRameApportees(prev => prev.filter(r => r.id !== existante.id));
+      } else {
+        const { data, error } = await supabase
+          .from("rame_apportee")
+          .insert([{ student_id: selectedStudentId, academic_year: academicYear, marked_by: currentUser.nom }])
+          .select();
+        if (error) throw error;
+        setRameApportees(prev => [...prev, ...data]);
+        setPayPaperRame(false);
+      }
+      await recordAuditLog(
+        existante ? "RAME_APPORTEE_RETIREE" : "RAME_APPORTEE",
+        `${nomEleve} (${academicYear})`
+      );
+    } catch (err) {
+      alert("Erreur pour la rame apportée : " + err.message);
+    } finally {
+      setIsSavingRame(false);
+    }
+  };
+
+  const totalRame = (payPaperRame && !alreadyPaidRameHistory && !rameDejaApportee) ? EXTRA_FEES.PAPER_RAME_FEE : 0;
   
   // LE TOTAL ATTENDU GLOBAL INCLUT TOUJOURS LA SCOLARITÉ + FRAIS FIXES ANNUELS DE BASE
-const totalAttendu = fees.total + totalInscription + totalRame;
+// ✅ Même règle que le registre : droits toujours dus, rame due sauf si apportée (et non payée)
+const totalAttendu = fees.total + EXTRA_FEES.INSCRIPTION_FEE +
+  (rameDejaApportee && !alreadyPaidRameHistory ? 0 : EXTRA_FEES.PAPER_RAME_FEE);
   const totalDejaPaye = activeStudentPayments.reduce(
     (sum, p) => sum + parseInt(p.amount || p.montant || 0, 10),
     0
@@ -689,7 +779,7 @@ const hasIndependentAnnexSelection = (typeof totalTenues !== 'undefined' ? total
 // Un paiement de tenue ou de dortoir ne doit JAMAIS toucher à la scolarité
 const deductionScolarite = hasIndependentAnnexSelection ? 0 : versementActuel;
 const nouveauCumul = scolaritePurePayee + deductionScolarite;
-const resteAPayer = Math.max(0, (totalScolariteFixe + totalInscription + totalRame) - nouveauCumul);
+const resteAPayer = Math.max(0, totalAttendu - totalDejaPaye - deductionScolarite);
 
     // 2. FONCTION DE SOUMISSION DU PAIEMENT
   const handleAddPayment = async (e) => {
@@ -744,6 +834,21 @@ const resteAPayer = Math.max(0, (totalScolariteFixe + totalInscription + totalRa
     const hasIndependentAnnexSelection =
       totalTenuesCalcule > 0 || payDortoir || totalDossiersCalcule > 0;
 
+    // ✅ Contrôles : dortoir et montant des frais indépendants
+    const montantDortoirSaisi = Number(payDortoir) || 0;
+    const resteDortoir = Math.max(0, EXTRA_FEES.DORTOIR_FEE - alreadyPaidDortoirHistory);
+    if (!Number.isInteger(montantDortoirSaisi) || montantDortoirSaisi < 0 || montantDortoirSaisi > resteDortoir) {
+      alert(`Montant du dortoir incorrect. Reste à payer pour le dortoir : ${resteDortoir.toLocaleString()} CFA.`);
+      setIsSubmitting(false);
+      return;
+    }
+    const totalFraisIndependants = montantDortoirSaisi + totalTenuesCalcule + totalDossiersCalcule;
+    if (hasIndependentAnnexSelection && versementActuel !== totalFraisIndependants) {
+      alert(`Pour le dortoir, les tenues et les dossiers, « Montant » doit être égal à ${totalFraisIndependants.toLocaleString()} CFA. Enregistrez la scolarité, l'inscription et la rame dans un paiement séparé.`);
+      setIsSubmitting(false);
+      return;
+    }
+
     const deductionScolarite = hasIndependentAnnexSelection ? 0 : versementActuel;
 
     // 3. Calcul du cumul scolarité figé
@@ -756,13 +861,14 @@ const resteAPayer = Math.max(0, (totalScolariteFixe + totalInscription + totalRa
 
     const scolaritePurePayee = parseInt(totalDejaPaye || 0, 10) - fraisAnnexesDejaPayes;
     const nouveauCumul = scolaritePurePayee + deductionScolarite;
-    const resteAPayer = Math.max(0, totalAttendu - nouveauCumul);
+    // Le montant inclut déjà les frais cochés
+    const resteAPayer = Math.max(0, totalAttendu - totalDejaPaye - deductionScolarite);
 
     // 4. Notes et détails
     const extraDetails = [];
     if (payDortoir) {
       extraDetails.push(
-        `Paiement Dortoir Indépendant : Dortoir (${EXTRA_FEES.DORTOIR_FEE.toLocaleString()} CFA)`
+        `Paiement Dortoir Indépendant : Dortoir (${montantDortoirSaisi.toLocaleString()} CFA)`
       );
     }
     if (uniformDetailsArr.length > 0) {
@@ -791,9 +897,9 @@ const resteAPayer = Math.max(0, (totalScolariteFixe + totalInscription + totalRa
       cumul_paye: parseInt(totalDejaPaye || 0, 10) + versementActuel,
       reste_a_payer: resteAPayer,
       paye_inscription: !hasIndependentAnnexSelection && payInscription && !alreadyPaidInscriptionHistory,
-      paye_rame: !hasIndependentAnnexSelection && payPaperRame && !alreadyPaidRameHistory,
-      paye_dortoir: (Number(payDortoir) > 0 || alreadyPaidDortoirHistory) ? true : false,
-montant_dortoir: Number(payDortoir) || 0,
+      paye_rame: !hasIndependentAnnexSelection && payPaperRame && !alreadyPaidRameHistory && !rameDejaApportee,
+      paye_dortoir: montantDortoirSaisi > 0,
+      montant_dortoir: montantDortoirSaisi,
       notes: finalNotes,
     };
 
@@ -824,10 +930,7 @@ montant_dortoir: Number(payDortoir) || 0,
           `Encaissement de ${versementActuel.toLocaleString()} CFA (N° Transaction ${data[0].id}) par ${currentUser.nom} pour l'élève ID ${selectedStudentId} [Année: ${academicYear}]`
         );
 
-        const { data: payData } = await supabase
-          .from("payments")
-          .select(`*, students(id, matricule, nom, prenom, classe, is_affecte_etat, created_at)`)
-          .order("created_at", { ascending: false });
+        const { data: payData } = await fetchAllRows("payments", `*, students(id, matricule, nom, prenom, classe, is_affecte_etat, created_at)`, "created_at");
         if (payData) setPayments(payData);
       }
     } catch (error) {
@@ -867,10 +970,7 @@ montant_dortoir: Number(payDortoir) || 0,
       setPaymentToCancel(null);
       setCancelReason("");
       
-      const { data: payData } = await supabase
-        .from("payments")
-        .select(`*, students(id, matricule, nom, prenom, classe, is_affecte_etat, created_at)`)
-        .order("created_at", { ascending: false });
+      const { data: payData } = await fetchAllRows("payments", `*, students(id, matricule, nom, prenom, classe, is_affecte_etat, created_at)`, "created_at");
       if (payData) setPayments(payData);
     } catch (err) {
       setErrorMessage("Erreur lors de l'annulation du versement : " + err.message);
@@ -932,7 +1032,11 @@ montant_dortoir: Number(payDortoir) || 0,
       if (isDortoir) {
         bodyData.push([
           'Article :',
-          `Dortoir / Internat : ${EXTRA_FEES.DORTOIR_FEE.toLocaleString()} CFA`
+          `Dortoir / Internat, montant versé : ${getDortoirAmount(p).toLocaleString()} CFA`
+        ]);
+        bodyData.push([
+          'Reste à payer (dortoir) :',
+          `${getResteDortoir(p, payments).toLocaleString()} CFA`
         ]);
       }
 
@@ -967,7 +1071,7 @@ montant_dortoir: Number(payDortoir) || 0,
         `${(p.reste_a_payer || 0).toLocaleString()} CFA`
       ]);
     } else {
-      bodyData.push(['Total Scolarité Exigible :', `${(p.total_exigible || 0).toLocaleString()} CFA`]);
+      bodyData.push(['Total annuel à payer :', `${(p.total_exigible || 0).toLocaleString()} CFA`]);
       bodyData.push(['Montant Versé ce jour :', `${parseInt(p.amount || p.montant || 0, 10).toLocaleString()} CFA`]);
       bodyData.push(['Cumul Total Réglé :', `${(p.cumul_paye || 0).toLocaleString()} CFA`]);
       bodyData.push(['RESTE À PAYER :', `${(p.reste_a_payer || 0).toLocaleString()} CFA`]);
@@ -1095,9 +1199,18 @@ montant_dortoir: Number(payDortoir) || 0,
     let hasDossier = allStPays.some(p => p.notes && p.notes.includes("Dossiers:"));
 
     // 2. Calcul du reste en déduisant les frais annexes DÉJÀ payés
-    const totalExigibleSt = fDetails.total + EXTRA_FEES.INSCRIPTION_FEE + EXTRA_FEES.PAPER_RAME_FEE;
-    const totalPayeReel = totalPaye + (hasInscription ? EXTRA_FEES.INSCRIPTION_FEE : 0) + (hasRame ? EXTRA_FEES.PAPER_RAME_FEE : 0);
-    const reste = Math.max(0, totalExigibleSt - totalPayeReel);
+    // Rame apportée et non payée : rien à réclamer pour la rame
+    const rameApportee = !hasRame && Boolean(findRameApportee(st.id));
+    const totalExigibleSt = fDetails.total + EXTRA_FEES.INSCRIPTION_FEE + (rameApportee ? 0 : EXTRA_FEES.PAPER_RAME_FEE);
+    // Le montant saisi inclut déjà les frais cochés : on ne les ajoute pas une 2e fois
+    const reste = Math.max(0, totalExigibleSt - totalPaye);
+    const fraisInclus = stPays.reduce(
+      (sum, p) => sum +
+        (p.paye_inscription ? EXTRA_FEES.INSCRIPTION_FEE : 0) +
+        (p.paye_rame ? EXTRA_FEES.PAPER_RAME_FEE : 0),
+      0
+    );
+    const scolaritePure = Math.max(0, totalPaye - fraisInclus);
 
     // 3. Répartition sur les tranches (On utilise totalPaye, la scolarité pure)
     const exactInstallments = getExactInstallments(st.classe || st.class_name, fDetails.total);
@@ -1105,7 +1218,7 @@ montant_dortoir: Number(payDortoir) || 0,
     const v2 = exactInstallments.v2 || 0;
     const v3 = exactInstallments.v3 || 0;
 
-    let resteArgent = totalPaye;
+    let resteArgent = scolaritePure;
     const payeT1 = Math.min(resteArgent, v1);
     resteArgent -= payeT1;
     const payeT2 = Math.min(resteArgent, v2);
@@ -1120,10 +1233,7 @@ montant_dortoir: Number(payDortoir) || 0,
       return sum + (detailsSum > 0 ? detailsSum : parseInt(p.amount || p.montant || 0, 10));
     }, 0);
 
-    const montantDortoir = allStPays.reduce((sum, p) => {
-      if (!isDortoirPayment(p) && !p.paye_dortoir) return sum;
-      return sum + (parseInt(p.amount || p.montant || 0, 10) || EXTRA_FEES.DORTOIR_FEE);
-    }, 0);
+    const montantDortoir = allStPays.reduce((sum, p) => sum + getDortoirAmount(p), 0);
 
     const montantDossier = allStPays.reduce((sum, p) => {
       if (!isExamPayment(p)) return sum;
@@ -1143,6 +1253,7 @@ montant_dortoir: Number(payDortoir) || 0,
       payeT1, payeT2, payeT3,
       hasInscription,
       hasRame,
+      rameApportee,
       hasDortoir,
       hasDossier,
       montantTenues,
@@ -1170,9 +1281,35 @@ const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste |
     return (a.nom || "").localeCompare(b.nom || "");
   });
 
+  // ✅ Dortoir et Dossier : uniquement les élèves qui ont payé
+  const listeAffichee = filteredImpayes.filter(st => {
+    if (viewMode === "dortoir") return st.montantDortoir > 0;
+    if (viewMode === "dossier") return st.montantDossier > 0;
+    return true;
+  });
+  const totalAnnexe = listeAffichee.reduce(
+    (sum, st) => sum + (viewMode === "dortoir" ? st.montantDortoir : viewMode === "dossier" ? st.montantDossier : 0), 0
+  );
+
+  // ✅ Registre : même calcul pour chaque ligne et pour les totaux
+  const sommeRegistre = (st) =>
+    (st.payeT1 || 0) + (st.payeT2 || 0) + (st.payeT3 || 0) +
+    (st.hasRame ? EXTRA_FEES.PAPER_RAME_FEE : 0) + (st.hasInscription ? EXTRA_FEES.INSCRIPTION_FEE : 0);
+  const totauxRegistre = (liste) =>
+    [
+      (st) => st.payeT1 || 0,
+      (st) => st.payeT2 || 0,
+      (st) => st.payeT3 || 0,
+      (st) => (st.hasRame ? EXTRA_FEES.PAPER_RAME_FEE : 0),
+      (st) => (st.hasInscription ? EXTRA_FEES.INSCRIPTION_FEE : 0),
+      sommeRegistre,
+      (st) => st.totalExigibleSt,
+      (st) => st.reste,
+    ].map((valeur) => liste.reduce((sum, st) => sum + valeur(st), 0));
+
   // ✅ Pagination
-  const totalPagesImpayes = Math.ceil(filteredImpayes.length / itemsPerPage) || 1;
-  const currentDisplayedImpayes = filteredImpayes.slice((currentPageImpayes - 1) * itemsPerPage, currentPageImpayes * itemsPerPage);
+  const totalPagesImpayes = Math.ceil(listeAffichee.length / itemsPerPage) || 1;
+  const currentDisplayedImpayes = listeAffichee.slice((currentPageImpayes - 1) * itemsPerPage, currentPageImpayes * itemsPerPage);
   const totalPagesExonerations = Math.ceil(students.length / itemsPerPage) || 1;
   const currentDisplayedExonerations = students.slice((currentPageExonerations - 1) * itemsPerPage, currentPageExonerations * itemsPerPage);
 
@@ -1651,10 +1788,12 @@ const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste |
                         <tr style={{ background: "#1e293b", color: "white", textAlign: "left", fontSize: "12px" }}>
                           <th style={{ padding: "12px 8px" }}>N°</th>
                           <th style={{ padding: "12px 8px" }}>Noms Prénoms</th>
-                          <th style={{ padding: "12px 8px", textAlign: "center" }}>Inscription (1er v.)</th>
+                          <th style={{ padding: "12px 8px" }}>Classe</th>
+                          <th style={{ padding: "12px 8px", textAlign: "center" }}>1er versement</th>
                           <th style={{ padding: "12px 8px", textAlign: "center" }}>2ème v.</th>
                           <th style={{ padding: "12px 8px", textAlign: "center" }}>3ème v.</th>
                           <th style={{ padding: "12px 8px", textAlign: "center" }}>Rame</th>
+                          <th style={{ padding: "12px 8px", textAlign: "center" }}>Inscription</th>
                           <th style={{ padding: "12px 8px", textAlign: "right" }}>Somme versée</th>
                           <th style={{ padding: "12px 8px", textAlign: "right" }}>Scolarité</th>
                           <th style={{ padding: "12px 8px", textAlign: "right" }}>Reste</th>
@@ -1663,7 +1802,7 @@ const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste |
                       <tbody>
                         {currentDisplayedImpayes.map((st, index) => (
                                               <tr key={st.id} style={{ borderBottom: "1px solid #f1f5f9", fontSize: "12px" }}>
-                      <td style={{ padding: "10px 8px" }}>{index + 1}</td>
+                      <td style={{ padding: "10px 8px" }}>{(currentPageImpayes - 1) * itemsPerPage + index + 1}</td>
                       <td style={{ padding: "10px 8px", fontWeight: "600", textTransform: "uppercase" }}>{st.nom} {st.prenom}</td>
                       <td style={{ padding: "10px 8px" }}>{st.classe}</td>
                       
@@ -1677,7 +1816,7 @@ const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste |
                       <td style={{ padding: "10px 8px", textAlign: "center" }}>{st.payeT3 > 0 ? st.payeT3.toLocaleString() : "-"}</td>
                       
                       {/* Colonne Rame */}
-                      <td style={{ padding: "10px 8px", textAlign: "center" }}>{st.hasRame ? "3 500" : "-"}</td>
+                      <td style={{ padding: "10px 8px", textAlign: "center" }}>{st.hasRame ? "3 500" : st.rameApportee ? "Apportée" : "-"}</td>
                       
                       {/* Colonne Droit */}
                       <td style={{ padding: "10px 8px", textAlign: "center" }}>{st.hasInscription ? "5 000" : "-"}</td>
@@ -1685,7 +1824,7 @@ const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste |
                       {/* Colonne Somme versée (Calcul total) */}
                                                     {/* Colonne Somme versée (Calcul total) */}
                               <td style={{ padding: "10px 8px", textAlign: "right", fontWeight: "bold", color: "#2563eb" }}>
-                                {((st.payeT1 || 0) + (st.payeT2 || 0) + (st.payeT3 || 0) + (st.hasRame ? 3500 : 0) + (st.hasInscription ? 5000 : 0)).toLocaleString()}
+                                {sommeRegistre(st).toLocaleString()}
                               </td>
                       
                       {/* Colonne Scolarité */}
@@ -1697,11 +1836,11 @@ const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste |
                         ))}
                       </tbody>
                       <tfoot>
-                        <tr style={{ background: "#f8fafc", fontWeight: "bold", fontSize: "13px" }}>
-                          <td colSpan="6" style={{ padding: "12px 8px", textAlign: "right" }}>TOTAUX :</td>
-                          <td style={{ padding: "12px 8px", textAlign: "right", color: "#2563eb" }}>{currentDisplayedImpayes.reduce((sum, s) => sum + s.totalPaye, 0).toLocaleString()} F</td>
-                          <td style={{ padding: "12px 8px", textAlign: "right", color: "#64748b" }}>{currentDisplayedImpayes.reduce((sum, s) => sum + s.totalExigibleSt, 0).toLocaleString()} F</td>
-                          <td style={{ padding: "12px 8px", textAlign: "right", color: "#dc2626" }}>{currentDisplayedImpayes.reduce((sum, s) => sum + s.reste, 0).toLocaleString()} F</td>
+                        <tr style={{ background: "#f8fafc", fontWeight: "bold", fontSize: "12px", color: "#0f172a" }}>
+                          <td colSpan="3" style={{ padding: "12px 8px", textAlign: "right" }}>TOTAUX (toutes les pages) :</td>
+                          {totauxRegistre(listeAffichee).map((total, i) => (
+                            <td key={i} style={{ padding: "12px 8px", textAlign: i < 5 ? "center" : "right" }}>{total.toLocaleString()} F</td>
+                          ))}
                         </tr>
                       </tfoot>
                     </>
@@ -1714,23 +1853,36 @@ const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste |
                           <th style={{ padding: "12px" }}>N°</th>
                           <th style={{ padding: "12px" }}>Noms Prénoms</th>
                           <th style={{ padding: "12px" }}>Classe</th>
-                          <th style={{ padding: "12px", textAlign: "center" }}>Statut</th>
+                          <th style={{ padding: "12px", textAlign: "center" }}>{viewMode === "tenues" ? "Statut" : "Montant payé"}</th>
                         </tr>
                       </thead>
                       <tbody>
                         {currentDisplayedImpayes.map((st, index) => (
                           <tr key={st.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                            <td style={{ padding: "10px" }}>{index + 1}</td>
+                            <td style={{ padding: "10px" }}>{(currentPageImpayes - 1) * itemsPerPage + index + 1}</td>
                             <td style={{ padding: "10px", fontWeight: "bold" }}>{st.nom} {st.prenom}</td>
                             <td style={{ padding: "10px" }}>{st.classe}</td>
                             <td style={{ padding: "10px", textAlign: "center", fontWeight: "bold", color: (st.hasDortoir || st.hasDossier || st.montantTenues > 0) ? "#16a34a" : "#dc2626" }}>
                               {viewMode === "tenues" && (st.montantTenues > 0 ? `Payé : ${st.montantTenues.toLocaleString()} F` : "Non payé")}
-                              {viewMode === "dortoir" && (st.hasDortoir ? "✅ Oui" : "❌ Non")}
-                              {viewMode === "dossier" && (st.hasDossier ? "✅ Oui" : "❌ Non")}
+                              {viewMode === "dortoir" && `${st.montantDortoir.toLocaleString()} F`}
+                              {viewMode === "dossier" && `${st.montantDossier.toLocaleString()} F`}
                             </td>
                           </tr>
                         ))}
+                        {viewMode !== "tenues" && listeAffichee.length === 0 && (
+                          <tr>
+                            <td colSpan="4" style={{ padding: "20px", textAlign: "center", color: "#64748b" }}>Aucun paiement trouvé.</td>
+                          </tr>
+                        )}
                       </tbody>
+                      {viewMode !== "tenues" && (
+                        <tfoot>
+                          <tr style={{ background: "#f8fafc", fontWeight: "bold" }}>
+                            <td colSpan="3" style={{ padding: "12px", textAlign: "right" }}>TOTAL ({listeAffichee.length} élève(s)) :</td>
+                            <td style={{ padding: "12px", textAlign: "center", color: "#16a34a" }}>{totalAnnexe.toLocaleString()} F</td>
+                          </tr>
+                        </tfoot>
+                      )}
                     </>
                   )}
                 </table>
@@ -1771,11 +1923,11 @@ const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste |
                           <th style={{ border: "1px solid #000", padding: "4px", width: "4%", textAlign: "center" }}>N°</th>
                           <th style={{ border: "1px solid #000", padding: "4px", width: "18%", textAlign: "left" }}>Noms Prénoms</th>
                           <th style={{ border: "1px solid #000", padding: "4px", width: "10%", textAlign: "left" }}>Classe</th>
-                          <th style={{ border: "1px solid #000", padding: "4px", width: "10%", textAlign: "center" }}>Inscr. (1er v.)</th>
+                          <th style={{ border: "1px solid #000", padding: "4px", width: "10%", textAlign: "center" }}>1er versement</th>
                           <th style={{ border: "1px solid #000", padding: "4px", width: "8%", textAlign: "center" }}>2ème v.</th>
                           <th style={{ border: "1px solid #000", padding: "4px", width: "8%", textAlign: "center" }}>3ème v.</th>
                           <th style={{ border: "1px solid #000", padding: "4px", width: "6%", textAlign: "center" }}>Rame</th>
-                          <th style={{ border: "1px solid #000", padding: "4px", width: "6%", textAlign: "center" }}>Droit</th>
+                          <th style={{ border: "1px solid #000", padding: "4px", width: "6%", textAlign: "center" }}>Inscription</th>
                           <th style={{ border: "1px solid #000", padding: "4px", width: "10%", textAlign: "right" }}>Somme versée</th>
                           <th style={{ border: "1px solid #000", padding: "4px", width: "10%", textAlign: "right" }}>Scolarité</th>
                           <th style={{ border: "1px solid #000", padding: "4px", width: "10%", textAlign: "right" }}>Reste</th>
@@ -1798,7 +1950,7 @@ const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste |
                               <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{st.payeT3 > 0 ? st.payeT3.toLocaleString() : "-"}</td>
                               
                               {/* Rame */}
-                              <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{st.hasRame ? "3 500" : "-"}</td>
+                              <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{st.hasRame ? "3 500" : st.rameApportee ? "Apportée" : "-"}</td>
                               
                               {/* Droit */}
                               <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{st.hasInscription ? "5 000" : "-"}</td>
@@ -1806,7 +1958,7 @@ const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste |
                               {/* Somme versée (le fameux calcul) */}
                                                             {/* Somme versée */}
                               <td style={{ border: "1px solid #000", padding: "4px", textAlign: "right", fontWeight: "bold" }}>
-                                {((st.payeT1 || 0) + (st.payeT2 || 0) + (st.payeT3 || 0) + (st.hasRame ? 3500 : 0) + (st.hasInscription ? 5000 : 0)).toLocaleString()}
+                                {sommeRegistre(st).toLocaleString()}
                               </td>
                               
                               {/* Scolarité */}
@@ -1819,10 +1971,10 @@ const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste |
                           </tbody>
                           <tfoot>
                             <tr style={{ background: "#f1f5f9", fontWeight: "bold" }}>
-                              <td colSpan="8" style={{ border: "1px solid #000", padding: "4px", textAlign: "right" }}>TOTAUX CLASSE :</td>
-                              <td style={{ border: "1px solid #000", padding: "4px", textAlign: "right" }}>{students.reduce((sum, s) => sum + s.totalPaye, 0).toLocaleString()} F</td>
-                              <td style={{ border: "1px solid #000", padding: "4px", textAlign: "right" }}>{students.reduce((sum, s) => sum + s.totalExigibleSt, 0).toLocaleString()} F</td>
-                              <td style={{ border: "1px solid #000", padding: "4px", textAlign: "right" }}>{students.reduce((sum, s) => sum + s.reste, 0).toLocaleString()} F</td>
+                              <td colSpan="3" style={{ border: "1px solid #000", padding: "4px", textAlign: "right" }}>TOTAUX CLASSE :</td>
+                              {totauxRegistre(students).map((total, i) => (
+                                <td key={i} style={{ border: "1px solid #000", padding: "4px", textAlign: i < 5 ? "center" : "right" }}>{total.toLocaleString()}</td>
+                              ))}
                             </tr>
                           </tfoot>
                         </table>
@@ -1836,16 +1988,11 @@ const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste |
         <th style={{ border: "1px solid #000", padding: "8px", width: "10%" }}>N°</th>
         <th style={{ border: "1px solid #000", padding: "8px", width: "40%" }}>Noms Prénoms</th>
         <th style={{ border: "1px solid #000", padding: "8px", width: "20%" }}>Classe</th>
-        <th style={{ border: "1px solid #000", padding: "8px", width: "30%" }}>Statut</th>
+        <th style={{ border: "1px solid #000", padding: "8px", width: "30%" }}>{viewMode === "tenues" ? "Statut" : "Montant payé"}</th>
       </tr>
     </thead>
     <tbody>
-      {filteredImpayes
-        .filter(st => {
-          if (viewMode === "dortoir") return st.hasDortoir;
-          if (viewMode === "dossier") return st.hasDossier;
-          return true;
-        })
+      {listeAffichee
         .map((st, index) => (
       <tr key={st.id} style={{ borderBottom: "1px solid #000" }}>
   <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>{index + 1}</td>
@@ -1855,21 +2002,17 @@ const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste |
     {viewMode === "tenues" && (
       st.montantTenues > 0 ? `Payé : ${st.montantTenues.toLocaleString()} F` : "Non payé"
     )}
-    {viewMode === "dortoir" && (
-      st.montantDortoir > 0
-        ? `✅ Payé : ${st.montantDortoir.toLocaleString()} F`
-        : (st.hasDortoir ? `✅ Payé : 35 000 F` : "❌ Non")
-    )}
-    {viewMode === "dossier" && (
-      st.montantDossier > 0
-        ? `✅ Payé : ${st.montantDossier.toLocaleString()} F`
-        : (st.hasDossier
-            ? `✅ Payé : ${EXTRA_FEES.DOSSIER_FEE ? EXTRA_FEES.DOSSIER_FEE.toLocaleString() + " F" : "Oui"}`
-            : "❌ Non")
-    )}
+    {viewMode === "dortoir" && `${st.montantDortoir.toLocaleString()} F`}
+    {viewMode === "dossier" && `${st.montantDossier.toLocaleString()} F`}
   </td>
 </tr>
         ))}
+        {viewMode !== "tenues" && (
+          <tr style={{ fontWeight: "bold" }}>
+            <td colSpan="3" style={{ border: "1px solid #000", padding: "8px", textAlign: "right" }}>TOTAL ({listeAffichee.length} élève(s)) :</td>
+            <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>{totalAnnexe.toLocaleString()} F</td>
+          </tr>
+        )}
       </tbody>
     </table>
   </div>
@@ -2269,54 +2412,67 @@ const totalImpayesGlobal = studentsStatusMap.reduce((sum, s) => sum + (s.reste |
                   </span>
                 </label>
 
-                <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: alreadyPaidRameHistory ? "not-allowed" : "pointer", opacity: alreadyPaidRameHistory ? 0.6 : 1 }}>
+                <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: (alreadyPaidRameHistory || rameDejaApportee) ? "not-allowed" : "pointer", opacity: (alreadyPaidRameHistory || rameDejaApportee) ? 0.6 : 1 }}>
                   <input 
                     type="checkbox" 
-                    checked={alreadyPaidRameHistory ? false : payPaperRame} 
-                    disabled={alreadyPaidRameHistory}
+                    checked={(alreadyPaidRameHistory || rameDejaApportee) ? false : payPaperRame} 
+                    disabled={alreadyPaidRameHistory || rameDejaApportee}
                     onChange={(e) => setPayPaperRame(e.target.checked)} 
                   />
                   <span>
                     Rame de papier (+3 500 CFA)
                     {alreadyPaidRameHistory && <strong style={{ color: "#16a34a", marginLeft: "6px" }}>✓ (Déjà payé)</strong>}
+                    {rameDejaApportee && <strong style={{ color: "#16a34a", marginLeft: "6px" }}>✓ (Rame apportée)</strong>}
                   </span>
                 </label>
+                {!alreadyPaidRameHistory && (
+                  <button
+                    type="button"
+                    onClick={toggleRameApportee}
+                    disabled={isSavingRame || !rameDisponible}
+                    style={{ alignSelf: "flex-start", padding: "6px 12px", borderRadius: "6px", border: "1px solid #cbd5e1", background: "white", cursor: "pointer", fontSize: "12px", fontWeight: "600" }}
+                  >
+                    {rameDejaApportee ? "Retirer « Rame apportée »" : "📦 Marquer « Rame apportée » (sans paiement)"}
+                  </button>
+                )}
                 
 
                <label style={{ 
   display: "flex", 
   alignItems: "center", 
   gap: "8px", 
-  cursor: alreadyPaidDortoirHistory ? "not-allowed" : "pointer", 
-  background: alreadyPaidDortoirHistory ? "#f1f5f9" : "#fef3c7", 
+  cursor: alreadyPaidDortoirHistory >= EXTRA_FEES.DORTOIR_FEE ? "not-allowed" : "pointer", 
+  background: alreadyPaidDortoirHistory >= EXTRA_FEES.DORTOIR_FEE ? "#f1f5f9" : "#fef3c7", 
   padding: "6px", 
   borderRadius: "6px", 
-  border: alreadyPaidDortoirHistory ? "1px solid #cbd5e1" : "1px solid #fde68a",
-  opacity: alreadyPaidDortoirHistory ? 0.7 : 1
+  border: alreadyPaidDortoirHistory >= EXTRA_FEES.DORTOIR_FEE ? "1px solid #cbd5e1" : "1px solid #fde68a",
+  opacity: alreadyPaidDortoirHistory >= EXTRA_FEES.DORTOIR_FEE ? 0.7 : 1
 }}>
   <input
   type="number"
   placeholder="Montant versé pour le dortoir"
   value={payDortoir === false ? "" : payDortoir} 
-  disabled={alreadyPaidDortoirHistory}
+  disabled={alreadyPaidDortoirHistory >= EXTRA_FEES.DORTOIR_FEE}
+  min="0"
+  max={Math.max(0, EXTRA_FEES.DORTOIR_FEE - alreadyPaidDortoirHistory)}
   onChange={(e) => setPayDortoir(Number(e.target.value))}
   style={{ padding: "8px", borderRadius: "6px", border: "1px solid #ccc", width: "100%", marginTop: "5px" }}
 />
   <span>
     <strong>Option Dortoir / Internat (+35 000 CFA)</strong>
-    {alreadyPaidDortoirHistory ? (
+    {alreadyPaidDortoirHistory >= EXTRA_FEES.DORTOIR_FEE ? (
       <strong style={{ color: "#16a34a", marginLeft: "6px" }}>✓ (Déjà payé)</strong>
     ) : (
-      <> — <em>Paiement indépendant (non inclus dans le total scolarité)</em></>
+      <> — <em>Déjà payé : {alreadyPaidDortoirHistory.toLocaleString()} CFA · Reste : {(EXTRA_FEES.DORTOIR_FEE - alreadyPaidDortoirHistory).toLocaleString()} CFA (non inclus dans la scolarité)</em></>
     )}
   </span>
 </label>
               </div>
 
               <div style={{ marginTop: "8px", paddingTop: "8px", borderTop: "1px solid #cbd5e1", display: "flex", justifyContent: "space-between", fontWeight: "800", fontSize: "14px", background: "#fef2f2", padding: "8px", borderRadius: "6px" }}>
-             <span style={{ color: "#991b1b" }}>Reste à payer scolarité :</span>
-<span style={{ color: (fees.total - scolaritePurePayee) > 0 ? "#dc2626" : "#16a34a", fontWeight: "bold" }}>
-  {Math.max(0, fees.total + totalInscription + totalRame - scolaritePurePayee).toLocaleString()} CFA
+             <span style={{ color: "#991b1b" }}>Reste à payer (scolarité, droits et rame) :</span>
+<span style={{ color: totalAttendu > totalDejaPaye ? "#dc2626" : "#16a34a", fontWeight: "bold" }}>
+  {Math.max(0, totalAttendu - totalDejaPaye).toLocaleString()} CFA
 </span>
               </div>
             </div>
@@ -2350,7 +2506,7 @@ const totalAnnexesPayees = registrationFeePaid + paperFeePaid;
 
 // Le vrai déjà payé en scolarité = Total encaissé moins les frais annexes
 const totalEncaisse = typeof totalDejaPaye !== 'undefined' ? totalDejaPaye : (feeInfo.totalPaid || 0);
-const dejaPaye = Math.max(0, totalEncaisse - totalAnnexesPayees);
+const dejaPaye = scolaritePurePayee;
   // Vérification du statut de chaque tranche
   const isV1Done = dejaPaye >= v1;
   const isV2Done = dejaPaye >= (v1 + v2);
@@ -2584,9 +2740,15 @@ const dejaPaye = Math.max(0, totalEncaisse - totalAnnexesPayees);
               {isIndependentAnnexPayment(selectedReceipt) ? (
                 <>
                   {isDortoirPayment(selectedReceipt) && (
-                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "3px" }}>
-                      <span>Dortoir / Internat :</span>
-                      <strong>{EXTRA_FEES.DORTOIR_FEE.toLocaleString()} CFA</strong>
+                    <div style={{ marginBottom: "3px" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between" }}>
+                        <span>Dortoir / Internat, montant versé :</span>
+                        <strong>{getDortoirAmount(selectedReceipt).toLocaleString()} CFA</strong>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between" }}>
+                        <span>Reste à payer (dortoir) :</span>
+                        <strong>{getResteDortoir(selectedReceipt, payments).toLocaleString()} CFA</strong>
+                      </div>
                     </div>
                   )}
 
