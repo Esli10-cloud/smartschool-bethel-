@@ -26,19 +26,36 @@ export default function Teachers() {
 
   const fetchData = async () => {
     setLoading(true);
-    // 1. On utilise "Enseignants" (avec la majuscule)
+    // 1. On récupère les profs SANS jointure complexe
     const { data: teachersData, error: teachersError } = await supabase
-      .from("Enseignants")
-      .select(`*, teacher_assignments (id, class_name, coefficient, Matières (name))`) // On joint la table Matières
+      .from("enseignants") // Tout en minuscule
+      .select("*")
       .order("nom", { ascending: true });
 
-    // 2. On utilise "Matières"
+    // 2. On récupère les affectations séparément pour éviter les erreurs 404
+    const { data: assignmentsData } = await supabase
+      .from("teacher_assignments")
+      .select("*");
+
+    // 3. On récupère les matières séparément
     const { data: subjectsData } = await supabase
-      .from("Matières")
+      .from("matieres") // On suppose que c'est aussi en minuscule
       .select("*")
       .order("name", { ascending: true });
 
-    if (!teachersError && teachersData) setTeachers(teachersData);
+    if (teachersError) {
+      console.error("Erreur de chargement des profs:", teachersError);
+    }
+
+    // On assemble les données manuellement
+    if (teachersData) {
+      const teachersWithAssignments = teachersData.map(teacher => {
+        const assignments = (assignmentsData || []).filter(a => a.teacher_id === teacher.id);
+        return { ...teacher, teacher_assignments: assignments };
+      });
+      setTeachers(teachersWithAssignments);
+    }
+    
     if (subjectsData) setSubjects(subjectsData);
     setLoading(false);
   };
@@ -61,7 +78,7 @@ export default function Teachers() {
   const handleOpenEdit = (teacher) => {
     setNom(teacher.nom);
     setPrenom(teacher.prenom);
-    setTelephone(teacher.telephone || teacher.contact || ""); // Sécurité si la colonne s'appelle contact
+    setTelephone(teacher.telephone || teacher.contact || "");
     setEditingId(teacher.id);
     setIsEditMode(true);
     setIsModalOpen(true);
@@ -73,18 +90,22 @@ export default function Teachers() {
     if (!nom || !prenom) return alert("Nom et prénom obligatoires");
 
     setIsSubmitting(true);
-    const payload = { nom: nom.toUpperCase(), prenom, telephone }; // Si erreur ici, change telephone par contact
+    const payload = { nom: nom.toUpperCase(), prenom, telephone }; 
 
     try {
       if (isEditMode) {
-        await supabase.from("Enseignants").update(payload).eq("id", editingId);
+        const { error } = await supabase.from("enseignants").update(payload).eq("id", editingId);
+        if (error) throw error;
       } else {
-        await supabase.from("Enseignants").insert([payload]);
+        const { error } = await supabase.from("enseignants").insert([payload]);
+        if (error) throw error;
       }
+      
       setIsModalOpen(false);
       fetchData();
     } catch (error) {
-      alert(error.message);
+      console.error("Erreur d'enregistrement :", error);
+      alert("Erreur : " + error.message);
     } finally {
       setIsSubmitting(false);
     }
@@ -92,7 +113,8 @@ export default function Teachers() {
 
   const handleDeleteTeacher = async (id) => {
     if (window.confirm("Voulez-vous vraiment supprimer cet enseignant ?")) {
-      await supabase.from("Enseignants").delete().eq("id", id);
+      const { error } = await supabase.from("enseignants").delete().eq("id", id);
+      if (error) alert(error.message);
       if (selectedTeacher?.id === id) setSelectedTeacher(null);
       fetchData();
     }
@@ -112,17 +134,26 @@ export default function Teachers() {
 
     if (error) {
       if (error.code === '23505') alert("Ce professeur enseigne déjà cette matière dans cette classe.");
-      else alert(error.message);
+      else alert("Erreur affectation : " + error.message);
     } else {
-      const { data } = await supabase
-        .from("Enseignants")
-        .select(`*, teacher_assignments (id, class_name, coefficient, Matières (name))`)
-        .eq("id", selectedTeacher.id)
-        .single();
-      
-      setSelectedTeacher(data);
-      setAssignClass(""); setAssignSubject(""); setAssignCoef(1);
+      // On rafraîchit tout
       fetchData();
+      
+      // On met à jour le prof sélectionné pour voir la nouvelle affectation
+      const { data } = await supabase
+        .from("teacher_assignments")
+        .select("*")
+        .eq("teacher_id", selectedTeacher.id);
+      
+      if (data) {
+        const updatedAssignments = data.map(a => {
+          const subj = subjects.find(s => s.id === a.subject_id);
+          return { ...a, matiere_nom: subj ? subj.name : "Inconnue" };
+        });
+        setSelectedTeacher({ ...selectedTeacher, teacher_assignments: updatedAssignments });
+      }
+      
+      setAssignClass(""); setAssignSubject(""); setAssignCoef(1);
     }
     setIsAssigning(false);
   };
@@ -132,12 +163,18 @@ export default function Teachers() {
       await supabase.from("teacher_assignments").delete().eq("id", assignId);
       
       const { data } = await supabase
-        .from("Enseignants")
-        .select(`*, teacher_assignments (id, class_name, coefficient, Matières (name))`)
-        .eq("id", selectedTeacher.id)
-        .single();
+        .from("teacher_assignments")
+        .select("*")
+        .eq("teacher_id", selectedTeacher.id);
       
-      setSelectedTeacher(data);
+      if (data) {
+        const updatedAssignments = data.map(a => {
+          const subj = subjects.find(s => s.id === a.subject_id);
+          return { ...a, matiere_nom: subj ? subj.name : "Inconnue" };
+        });
+        setSelectedTeacher({ ...selectedTeacher, teacher_assignments: updatedAssignments });
+      }
+      
       fetchData();
     }
   };
@@ -221,8 +258,8 @@ export default function Teachers() {
                     ) : (
                       selectedTeacher.teacher_assignments?.map(a => (
                         <tr key={a.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                          {/* On utilise a.Matières.name car la table s'appelle Matières */}
-                          <td style={{ padding: "10px", fontWeight: "600", color: "#2563eb" }}>{a.Matières?.name || a.subjects?.name}</td>
+                          {/* On utilise a.matiere_nom ou la jointure locale */}
+                          <td style={{ padding: "10px", fontWeight: "600", color: "#2563eb" }}>{a.matiere_nom || subjects.find(s => s.id === a.subject_id)?.name || "Inconnue"}</td>
                           <td style={{ padding: "10px" }}>{a.class_name}</td>
                           <td style={{ padding: "10px", textAlign: "center" }}><span style={{ background: "#f1f5f9", padding: "2px 8px", borderRadius: "4px", fontSize: "12px", fontWeight: "600" }}>{a.coefficient}</span></td>
                           <td style={{ padding: "10px", textAlign: "right" }}>
