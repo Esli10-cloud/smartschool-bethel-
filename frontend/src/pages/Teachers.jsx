@@ -6,6 +6,18 @@ import Modal from "../components/Modal";
 import { Plus, Trash2, Edit, BookOpen, GraduationCap, X } from "lucide-react";
 
 export default function Teachers() {
+  // ✅ LA LISTE DES CLASSES EST ICI
+  const classesList = [
+    "CAP/AP",
+    "CAP 1 - Électrotechnique", "CAP 2 - Électrotechnique", "CAP 3 - Électrotechnique",
+    "BEP 1 - Électrotechnique", "BEP 2 - Électrotechnique", "Tle F3 - Électrotechnique", "BAC-PRO - Électrotechnique",
+    "BEP 1 - Électronique", "BEP 2 - Électronique", "Tle F2 - Électronique",
+    "CAP 1 - Génie Civil", "CAP 2 - Génie Civil", "CAP 3 - Génie Civil", "BEP 1 - Génie Civil", "BEP 2 - Génie Civil", "TleF4 - Génie Civil", "BAC-PRO - Génie Civil",
+    "CAP 1 - Mécanique Auto (MVA)", "CAP 2 - Mécanique Auto (MVA)", "CAP 3 - Mécanique Auto (MVA)", "BEP 1 - Mécanique Auto (MVA)", "BEP 2 - Mécanique Auto (MVA)", "BAC-PRO - Mécanique Auto (MVA)",
+    "BEP 1 / 2nd AB3 - Comptabilité", "BEP 2 - Comptabilité", "TLE G2 - Comptabilité",
+    "3ème - Enseignement Général", "4ème - Enseignement Général", "5ème - Enseignement Général", "6ème - Enseignement Général", "2ND AC - Enseignement Général", "1ère D - Enseignement Général", "Tle D - Enseignement Général", "1ère A - Enseignement Général", "Tle A - Enseignement Général"
+  ];
+
   const [teachers, setTeachers] = useState([]);
   const [subjects, setSubjects] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -281,10 +293,16 @@ export default function Teachers() {
                         {subjects.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                       </select>
                     </div>
+                    
+                    {/* ✅ MODIFICATION ICI : LE MENU DÉROULANT POUR LA CLASSE */}
                     <div style={{ flex: "1 1 150px" }}>
                       <label style={{ display: "block", fontSize: "12px", fontWeight: "600", marginBottom: "4px" }}>Classe</label>
-                      <input type="text" placeholder="Ex: 3ème A" value={assignClass} onChange={e => setAssignClass(e.target.value)} required style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1" }} />
+                      <select value={assignClass} onChange={e => setAssignClass(e.target.value)} required style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1" }}>
+                        <option value="">Sélectionner une classe...</option>
+                        {classesList.map(c => <option key={c} value={c}>{c}</option>)}
+                      </select>
                     </div>
+
                     <div style={{ width: "80px" }}>
                       <label style={{ display: "block", fontSize: "12px", fontWeight: "600", marginBottom: "4px" }}>Coef</label>
                       <input type="number" min="1" value={assignCoef} onChange={e => setAssignCoef(e.target.value)} required style={{ width: "100%", padding: "8px", borderRadius: "6px", border: "1px solid #cbd5e1" }} />
