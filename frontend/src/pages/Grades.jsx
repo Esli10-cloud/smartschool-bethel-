@@ -2,31 +2,34 @@ import React, { useState, useEffect } from "react";
 import { supabase } from "../lib/supabase";
 import Sidebar from "../components/Sidebar";
 import Header from "../components/Header";
-import { Printer, Filter, BookOpen, Save, CheckCircle } from "lucide-react";
+import { Printer, Filter, BookOpen, Save, CheckCircle, User } from "lucide-react";
 
 export default function Grades() {
-  // --- ÉTATS POUR LES ONGLETS ET FILTRES ---
-  const [activeTab, setActiveTab] = useState("saisie"); // "saisie", "validation", "bulletins"
+  const [activeTab, setActiveTab] = useState("saisie");
   
   const [students, setStudents] = useState([]);
   const [subjects, setSubjects] = useState([]);
-  const [assignments, setAssignments] = useState([]); // Pour lier prof -> matière -> classe
+  const [assignments, setAssignments] = useState([]); 
+  const [teachers, setTeachers] = useState([]);
   
   const [loading, setLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
   
-  // Sélections
   const [selectedClass, setSelectedClass] = useState("");
   const [selectedSubject, setSelectedSubject] = useState("");
   
   // Stocke les notes tapées : { "id_eleve": { devoir: 12, compo: 15 } }
   const [notesData, setNotesData] = useState({});
 
-  // --- CHARGEMENT DES DONNÉES ---
+  // Période scolaire (à adapter selon ton année)
+  const ACADEMIC_YEAR = "2025-2026";
+  const CURRENT_PERIOD = "T1"; // À rendre dynamique plus tard (T1, T2, S1, etc.)
+
+  // --- CHARGEMENT DES DONNÉES DE BASE ---
   useEffect(() => {
     const fetchData = async () => {
       setLoading(true);
       
-      // 1. Élèves
       const { data: studentsData } = await supabase.from("students").select("*").order("nom", { ascending: true });
       if (studentsData) {
         setStudents(studentsData);
@@ -35,38 +38,83 @@ export default function Grades() {
         }
       }
 
-      // 2. Matières
       const { data: subjectsData } = await supabase.from("matieres").select("*").order("name", { ascending: true });
       if (subjectsData) setSubjects(subjectsData);
 
-      // 3. Affectations (pour savoir quelle matière est enseignée dans quelle classe)
       const { data: assignData } = await supabase.from("teacher_assignments").select("*");
       if (assignData) setAssignments(assignData);
+
+      const { data: teachersData } = await supabase.from("enseignants").select("*");
+      if (teachersData) setTeachers(teachersData);
 
       setLoading(false);
     };
     fetchData();
   }, []);
 
-  // Liste des classes uniques
+  // --- CHARGEMENT DES NOTES EXISTANTES QUAND CLASSE/MATIÈRE CHANGE ---
+  useEffect(() => {
+    const fetchExistingGrades = async () => {
+      if (!selectedClass || !selectedSubject) {
+        setNotesData({});
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from("grades")
+        .select("*")
+        .eq("class_name", selectedClass)
+        .eq("subject_id", selectedSubject)
+        .eq("period", CURRENT_PERIOD)
+        .eq("academic_year", ACADEMIC_YEAR);
+
+      if (!error && data) {
+        const formattedNotes = {};
+        data.forEach(g => {
+          formattedNotes[g.student_id] = {
+            devoir: g.devoir_1,
+            compo: g.composition
+          };
+        });
+        setNotesData(formattedNotes);
+      }
+    };
+
+    fetchExistingGrades();
+  }, [selectedClass, selectedSubject]);
+
+
   const classesList = [...new Set(students.map((s) => s.classe).filter(Boolean))].sort();
 
-  // Filtrer les matières disponibles pour la classe sélectionnée
   const availableSubjects = assignments
     .filter(a => a.class_name === selectedClass)
     .map(a => {
       const subjectInfo = subjects.find(s => s.id === a.subject_id);
-      return { ...a, subjectName: subjectInfo ? subjectInfo.name : "Inconnue" };
+      const teacherInfo = teachers.find(t => t.id === a.teacher_id);
+      return { 
+        ...a, 
+        subjectName: subjectInfo ? subjectInfo.name : "Inconnue",
+        teacherName: teacherInfo ? `${teacherInfo.nom} ${teacherInfo.prenom}` : "Non assigné"
+      };
     });
+
+  // Infos de la matière sélectionnée (pour afficher le prof)
+  const currentSubjectInfo = availableSubjects.find(s => String(s.subject_id) === String(selectedSubject));
+
 
   // --- GESTION DES NOTES ---
   const handleNoteChange = (studentId, field, value) => {
-    const numValue = parseFloat(value) || "";
+    let numValue = parseFloat(value);
+    
+    // Sécurité : on bloque au-dessus de 20 et en dessous de 0
+    if (numValue > 20) numValue = 20;
+    if (numValue < 0) numValue = 0;
+    
     setNotesData((prev) => ({
       ...prev,
       [studentId]: {
         ...(prev[studentId] || {}),
-        [field]: numValue,
+        [field]: isNaN(numValue) ? "" : numValue,
       },
     }));
   };
@@ -76,18 +124,58 @@ export default function Grades() {
     const devoir = parseFloat(studentNotes.devoir) || 0;
     const compo = parseFloat(studentNotes.compo) || 0;
 
-    const hasNotes = studentNotes.devoir || studentNotes.compo;
+    const hasNotes = studentNotes.devoir !== "" && studentNotes.devoir !== undefined || 
+                     studentNotes.compo !== "" && studentNotes.compo !== undefined;
+
+    if (!hasNotes) return "";
+    
     const moyenne = (devoir + compo) / 2;
-
-    return hasNotes ? moyenne.toFixed(2) : "";
+    return moyenne.toFixed(2);
   };
 
-  // Sauvegarde des notes (Simulation pour l'instant)
-  const handleSaveNotes = () => {
-    alert("Fonction d'enregistrement dans la base de données à venir à la prochaine étape !");
+  // --- SAUVEGARDE DANS SUPABASE ---
+  const handleSaveNotes = async () => {
+    if (!selectedClass || !selectedSubject) {
+      alert("Veuillez sélectionner une classe et une matière.");
+      return;
+    }
+
+    setIsSaving(true);
+    
+    // On prépare un tableau avec toutes les notes à insérer/mettre à jour
+    const gradesToUpsert = Object.keys(notesData).map(studentId => ({
+      student_id: studentId,
+      subject_id: selectedSubject,
+      class_name: selectedClass,
+      period: CURRENT_PERIOD,
+      academic_year: ACADEMIC_YEAR,
+      devoir_1: notesData[studentId].devoir || null,
+      composition: notesData[studentId].compo || null
+    })).filter(g => g.devoir_1 !== null || g.composition !== null); // On ne sauvegarde que ceux qui ont des notes
+
+    if (gradesToUpsert.length === 0) {
+      alert("Aucune note à enregistrer.");
+      setIsSaving(false);
+      return;
+    }
+
+    // Utilisation de "upsert" pour mettre à jour si la note existe déjà, ou l'insérer sinon
+    const { error } = await supabase
+      .from("grades")
+      .upsert(gradesToUpsert, { 
+        onConflict: 'student_id, subject_id, period, academic_year' 
+      });
+
+    if (error) {
+      alert("Erreur lors de l'enregistrement : " + error.message);
+    } else {
+      alert("Notes enregistrées avec succès !");
+    }
+    
+    setIsSaving(false);
   };
 
-  // --- RENDU DU TABLEAU DE SAISIE ---
+
   const renderClassTable = (className) => {
     const classStudents = students.filter((s) => s.classe === className);
     if (classStudents.length === 0) return null;
@@ -95,17 +183,23 @@ export default function Grades() {
     return (
       <div key={className} className="class-sheet" style={{ marginBottom: "40px", pageBreakAfter: "always" }}>
         
-        {/* En-tête de la fiche */}
         <div style={{ textAlign: "center", marginBottom: "20px", borderBottom: "2px solid #000", paddingBottom: "10px" }}>
           <h1 style={{ fontSize: "20px", fontWeight: "bold", margin: 0 }}>LYCÉE TECHNIQUE BETHEL</h1>
           <h2 style={{ fontSize: "16px", margin: "5px 0" }}>FICHE DE NOTES</h2>
           <p style={{ fontSize: "14px", fontWeight: "bold", margin: 0 }}>CLASSE : {className}</p>
-          <p style={{ fontSize: "13px", margin: "5px 0 0 0", fontStyle: "italic" }}>
-            Matière : <span style={{ fontWeight: "bold" }}>{availableSubjects.find(s => s.id === selectedSubject)?.subjectName || "...................."}</span>
-          </p>
+          
+          <div style={{ display: "flex", justifyContent: "center", gap: "40px", marginTop: "10px", fontSize: "13px" }}>
+            <p style={{ margin: 0 }}>
+              Matière : <span style={{ fontWeight: "bold" }}>{currentSubjectInfo?.subjectName || "...................."}</span>
+            </p>
+            {currentSubjectInfo && (
+              <p style={{ margin: 0, display: "flex", alignItems: "center", gap: "5px" }}>
+                <User size={14} /> Professeur : <span style={{ fontWeight: "bold" }}>{currentSubjectInfo.teacherName}</span>
+              </p>
+            )}
+          </div>
         </div>
 
-        {/* Tableau */}
         <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000" }}>
           <thead>
             <tr style={{ background: "#f1f5f9" }}>
@@ -125,10 +219,10 @@ export default function Grades() {
                   <td style={{ border: "1px solid #000", padding: "6px 8px", fontSize: "13px", fontWeight: "bold" }}>{s.nom} {s.prenom}</td>
                   
                   <td style={{ border: "1px solid #000", padding: "2px" }}>
-                    <input className="no-print-border" type="number" step="0.25" value={studentNotes.devoir || ""} onChange={(e) => handleNoteChange(s.id, 'devoir', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} />
+                    <input disabled={!selectedSubject} className="no-print-border" type="number" step="0.25" max="20" min="0" value={studentNotes.devoir !== undefined ? studentNotes.devoir : ""} onChange={(e) => handleNoteChange(s.id, 'devoir', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} />
                   </td>
                   <td style={{ border: "1px solid #000", padding: "2px" }}>
-                    <input className="no-print-border" type="number" step="0.25" value={studentNotes.compo || ""} onChange={(e) => handleNoteChange(s.id, 'compo', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} />
+                    <input disabled={!selectedSubject} className="no-print-border" type="number" step="0.25" max="20" min="0" value={studentNotes.compo !== undefined ? studentNotes.compo : ""} onChange={(e) => handleNoteChange(s.id, 'compo', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} />
                   </td>
                   <td style={{ border: "1px solid #000", padding: "6px 8px", fontSize: "13px", textAlign: "center", fontWeight: "bold", color: "#16a34a" }}>{calculateMoyenne(s.id)}</td>
                 </tr>
@@ -146,14 +240,10 @@ export default function Grades() {
 
   return (
     <div style={{ display: "flex", minHeight: "100vh", background: "#f8fafc" }}>
-      <div className="no-print">
-        <Sidebar />
-      </div>
+      <div className="no-print"><Sidebar /></div>
 
       <div style={{ flex: 1 }}>
-        <div className="no-print">
-          <Header title="Gestion des Notes" />
-        </div>
+        <div className="no-print"><Header title="Gestion des Notes" /></div>
 
         {/* --- BARRE D'ONGLETS PRO --- */}
         <div className="no-print" style={{ background: "white", borderBottom: "1px solid #e2e8f0", padding: "0 30px", display: "flex", gap: "20px" }}>
@@ -170,7 +260,6 @@ export default function Grades() {
           {/* --- ONGLET SAISIE --- */}
           {activeTab === "saisie" && (
             <>
-              {/* Barre d'outils de sélection */}
               <div className="no-print" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px", flexWrap: "wrap", gap: "10px" }}>
                 
                 <div style={{ display: "flex", gap: "10px" }}>
@@ -183,19 +272,19 @@ export default function Grades() {
                     </select>
                   </div>
 
-                  {/* Choix de la matière (filtré par classe) */}
+                  {/* Choix de la matière */}
                   <div style={{ display: "flex", alignItems: "center", gap: "10px", background: "white", padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}>
                     <BookOpen size={16} color="#64748b" />
                     <select value={selectedSubject} onChange={(e) => setSelectedSubject(e.target.value)} style={{ border: "none", outline: "none", background: "transparent", fontSize: "14px", fontWeight: "600", color: "#334155", minWidth: "200px" }}>
                       <option value="">Sélectionner une matière...</option>
-                      {availableSubjects.map((a) => <option key={a.id} value={a.id}>{a.subjectName}</option>)}
+                      {availableSubjects.map((a) => <option key={a.id} value={a.subject_id}>{a.subjectName}</option>)}
                     </select>
                   </div>
                 </div>
 
                 <div style={{ display: "flex", gap: "10px" }}>
-                  <button onClick={handleSaveNotes} style={{ display: "flex", alignItems: "center", gap: "8px", background: "#16a34a", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", fontWeight: "600", cursor: "pointer" }}>
-                    <Save size={18} /> Enregistrer
+                  <button onClick={handleSaveNotes} disabled={isSaving} style={{ display: "flex", alignItems: "center", gap: "8px", background: isSaving ? "#94a3b8" : "#16a34a", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", fontWeight: "600", cursor: isSaving ? "not-allowed" : "pointer" }}>
+                    <Save size={18} /> {isSaving ? "Enregistrement..." : "Enregistrer"}
                   </button>
                   <button onClick={() => window.print()} style={{ display: "flex", alignItems: "center", gap: "8px", background: "#2563eb", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", fontWeight: "600", cursor: "pointer" }}>
                     <Printer size={18} /> Imprimer
@@ -230,7 +319,6 @@ export default function Grades() {
         </div>
       </div>
 
-      {/* Règles CSS d'impression */}
       <style>{`
         @media print {
           .no-print { display: none !important; }
