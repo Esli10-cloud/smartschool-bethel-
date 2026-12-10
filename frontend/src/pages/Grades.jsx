@@ -24,7 +24,6 @@ export default function Grades() {
   const [selectedSubject, setSelectedSubject] = useState("");
   const [notesData, setNotesData] = useState({});
 
-  const [selectedStudentForBulletin, setSelectedStudentForBulletin] = useState(null);
   const [studentBulletinData, setStudentBulletinData] = useState(null);
 
   const ACADEMIC_YEAR = "2025-2026"; 
@@ -130,7 +129,6 @@ export default function Grades() {
     const { error } = await supabase.from("grades").upsert(gradesToUpsert, { onConflict: 'student_id, subject_id, period, academic_year' });
     if (error) alert("Erreur : " + error.message); else alert("Notes enregistrées !");
     
-    // Recharger les notes
     const { data: gradesData } = await supabase.from("grades").select("*").eq("class_name", selectedClass).eq("period", selectedPeriod).eq("academic_year", ACADEMIC_YEAR);
     if (gradesData) setAllClassGrades(gradesData);
     setIsSaving(false);
@@ -139,13 +137,7 @@ export default function Grades() {
   // --- ABSENCES & CONDUITE ---
   const handleUpdateReportCard = async (studentId, field, value) => {
     const existing = reportCards.find(r => r.student_id === studentId);
-    
-    const payload = {
-      student_id: studentId,
-      period: selectedPeriod,
-      academic_year: ACADEMIC_YEAR,
-      [field]: value
-    };
+    const payload = { student_id: studentId, period: selectedPeriod, academic_year: ACADEMIC_YEAR, [field]: value };
 
     if (existing) {
       await supabase.from("report_cards").update(payload).eq("id", existing.id);
@@ -220,7 +212,7 @@ export default function Grades() {
         <h2 style={{ fontSize: "18px", color: "#1e293b", margin: 0, display: "flex", alignItems: "center", gap: "8px" }}><Calendar size={20} /> Programmation des Évaluations</h2>
       </div>
       {availableSubjects.length === 0 ? (
-        <p style={{ padding: "30px", textAlign: "center", color: "#64748b" }}>Aucune matière assignée à cette classe. Allez dans "Enseignants" pour faire les assignations.</p>
+        <p style={{ padding: "30px", textAlign: "center", color: "#64748b" }}>Aucune matière assignée à cette classe.</p>
       ) : (
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "14px" }}>
           <thead><tr style={{ background: "#f1f5f9", textAlign: "left", borderBottom: "1px solid #e2e8f0" }}><th style={{ padding: "12px" }}>Matière</th><th style={{ padding: "12px" }}>Professeur</th><th style={{ padding: "12px" }}>Date Devoir</th><th style={{ padding: "12px" }}>Date Composition</th></tr></thead>
@@ -248,9 +240,22 @@ export default function Grades() {
             <option value="">Sélectionner une matière...</option>
             {availableSubjects.map((a) => <option key={a.id} value={a.subject_id}>{a.subjectName}</option>)}
           </select>
-          <button onClick={handleSaveNotes} disabled={isSaving || !selectedSubject} style={{ background: "#16a34a", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer" }}>Enregistrer</button>
+          <button onClick={handleSaveNotes} disabled={isSaving || !selectedSubject} style={{ background: "#16a34a", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold" }}>Enregistrer</button>
+          
+          <button onClick={() => window.print()} style={{ background: "#2563eb", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}>
+            <Printer size={18} /> Imprimer la fiche
+          </button>
         </div>
+        
         <div id="grades-print">
+          {/* En-tête qui n'apparaît qu'à l'impression */}
+          <div className="print-only" style={{ display: "none", textAlign: "center", marginBottom: "20px" }}>
+            <h1 style={{ fontSize: "20px", fontWeight: "bold", margin: 0 }}>LYCÉE TECHNIQUE BETHEL</h1>
+            <h2 style={{ fontSize: "16px", margin: "5px 0" }}>FICHE DE NOTES - {selectedPeriod}</h2>
+            <p style={{ fontSize: "14px", fontWeight: "bold", margin: 0 }}>CLASSE : {selectedClass}</p>
+            <p style={{ fontSize: "13px", margin: "5px 0 0 0" }}>Matière : <strong>{currentSubjectInfo?.subjectName || "..."}</strong> | Professeur : <strong>{currentSubjectInfo?.teacherName || "..."}</strong></p>
+          </div>
+
           <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000" }}>
             <thead><tr style={{ background: "#f1f5f9" }}><th style={{ border: "1px solid #000", padding: "8px" }}>Matricule</th><th style={{ border: "1px solid #000", padding: "8px" }}>Nom</th><th style={{ border: "1px solid #000", padding: "8px" }}>Devoir</th><th style={{ border: "1px solid #000", padding: "8px" }}>Compo</th><th style={{ border: "1px solid #000", padding: "8px" }}>Moy</th></tr></thead>
             <tbody>
@@ -261,8 +266,8 @@ export default function Grades() {
                 <tr key={s.id}>
                   <td style={{ border: "1px solid #000", padding: "6px" }}>{s.matricule}</td>
                   <td style={{ border: "1px solid #000", padding: "6px" }}>{s.nom} {s.prenom}</td>
-                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.devoir || ""} onChange={(e) => handleNoteChange(s.id, 'devoir', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center" }} /></td>
-                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.compo || ""} onChange={(e) => handleNoteChange(s.id, 'compo', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center" }} /></td>
+                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.devoir || ""} onChange={(e) => handleNoteChange(s.id, 'devoir', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none" }} /></td>
+                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.compo || ""} onChange={(e) => handleNoteChange(s.id, 'compo', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none" }} /></td>
                   <td style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{moy}</td>
                 </tr>
               )})}
@@ -322,7 +327,6 @@ export default function Grades() {
   const renderBulletins = () => {
     const classStudents = students.filter(s => s.classe === selectedClass);
 
-    // Fonction pour générer une section du bulletin
     const renderSection = (titre, categorie, data) => {
       const matieres = data.matieresBulletin.filter(m => m.categorie === categorie);
       if (matieres.length === 0) return null;
@@ -363,20 +367,18 @@ export default function Grades() {
             <option value="">Sélectionner un élève pour voir son bulletin...</option>
             {classStudents.map(s => <option key={s.id} value={s.id}>{s.nom} {s.prenom}</option>)}
           </select>
-          <button onClick={() => window.print()} style={{ background: "#2563eb", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer" }}>Imprimer le bulletin</button>
+          <button onClick={() => window.print()} style={{ background: "#2563eb", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold" }}>Imprimer le bulletin</button>
         </div>
 
         {studentBulletinData ? (
           <div className="bulletin-print" style={{ background: "white", padding: "20px", border: "1px solid #000", maxWidth: "900px", margin: "0 auto", fontFamily: "Arial, sans-serif", fontSize: "12px" }}>
             
-            {/* EN-TÊTE */}
             <div style={{ textAlign: "center", borderBottom: "1px solid #000", paddingBottom: "10px", marginBottom: "10px" }}>
               <h2 style={{ margin: 0, fontSize: "16px" }}>LYCÉE TECHNIQUE BETHEL</h2>
               <p style={{ margin: "2px 0", fontSize: "10px" }}>Tel: 25473083/GSM:70166697/Adresse:06 BP 9047 Ouagadougou 06 Tanghin Secteur 24</p>
               <h3 style={{ margin: "10px 0 5px 0", fontSize: "14px", textDecoration: "underline" }}>BULLETIN DE NOTES ANNUEL</h3>
             </div>
 
-            {/* INFOS ELEVE */}
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "10px" }}>
               <div>
                 <div>Classe: <strong>{studentBulletinData.student.classe}</strong></div>
@@ -390,7 +392,6 @@ export default function Grades() {
               </div>
             </div>
 
-            {/* TABLEAU DES NOTES */}
             <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", marginBottom: "10px" }}>
               <thead>
                 <tr style={{ background: "#f1f5f9", textAlign: "center", fontSize: "11px" }}>
@@ -409,7 +410,6 @@ export default function Grades() {
               </tbody>
             </table>
 
-            {/* BILAN GENERAL */}
             <div style={{ display: "flex", border: "1px solid #000" }}>
               <div style={{ flex: 1, padding: "5px", borderRight: "1px solid #000" }}>
                 <div>TOTAL COEFFICIENT: <strong>{studentBulletinData.resultatGeneral?.totalCoef}</strong></div>
@@ -431,7 +431,6 @@ export default function Grades() {
               </div>
             </div>
 
-            {/* PIED DE PAGE */}
             <div style={{ display: "flex", justifyContent: "space-between", marginTop: "20px", alignItems: "flex-end" }}>
               <div style={{ width: "45%" }}>
                 <div style={{ borderBottom: "1px solid #000", marginBottom: "5px", paddingBottom: "2px" }}>APPRÉCIATION DU CONSEIL DES CLASSES</div>
@@ -482,7 +481,15 @@ export default function Grades() {
           {activeTab === "bulletins" && renderBulletins()}
         </div>
       </div>
-      <style>{`@media print { .no-print { display: none !important; } .print-padding-reset { padding: 0 !important; } body { background: white !important; } .bulletin-print { border: none !important; padding: 0 !important; box-shadow: none !important; } }`}</style>
+      <style>{`
+        @media print { 
+          .no-print { display: none !important; } 
+          .print-padding-reset { padding: 0 !important; } 
+          body { background: white !important; } 
+          .bulletin-print { border: none !important; padding: 0 !important; box-shadow: none !important; } 
+          .print-only { display: block !important; }
+        } 
+      `}</style>
     </div>
   );
 }
