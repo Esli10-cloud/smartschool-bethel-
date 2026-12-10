@@ -240,8 +240,10 @@ export default function Grades() {
             <option value="">Sélectionner une matière...</option>
             {availableSubjects.map((a) => <option key={a.id} value={a.subject_id}>{a.subjectName}</option>)}
           </select>
+          
           <button onClick={handleSaveNotes} disabled={isSaving || !selectedSubject} style={{ background: "#16a34a", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold" }}>Enregistrer</button>
           
+          {/* LE BOUTON IMPRIMER EST ICI */}
           <button onClick={() => window.print()} style={{ background: "#2563eb", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}>
             <Printer size={18} /> Imprimer la fiche
           </button>
@@ -266,8 +268,8 @@ export default function Grades() {
                 <tr key={s.id}>
                   <td style={{ border: "1px solid #000", padding: "6px" }}>{s.matricule}</td>
                   <td style={{ border: "1px solid #000", padding: "6px" }}>{s.nom} {s.prenom}</td>
-                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.devoir || ""} onChange={(e) => handleNoteChange(s.id, 'devoir', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none" }} /></td>
-                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.compo || ""} onChange={(e) => handleNoteChange(s.id, 'compo', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none" }} /></td>
+                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.devoir || ""} onChange={(e) => handleNoteChange(s.id, 'devoir', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} /></td>
+                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.compo || ""} onChange={(e) => handleNoteChange(s.id, 'compo', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} /></td>
                   <td style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{moy}</td>
                 </tr>
               )})}
@@ -323,7 +325,6 @@ export default function Grades() {
     );
   };
 
-  // --- LE BULLETIN DÉTAILLÉ ---
   const renderBulletins = () => {
     const classStudents = students.filter(s => s.classe === selectedClass);
 
@@ -367,12 +368,13 @@ export default function Grades() {
             <option value="">Sélectionner un élève pour voir son bulletin...</option>
             {classStudents.map(s => <option key={s.id} value={s.id}>{s.nom} {s.prenom}</option>)}
           </select>
-          <button onClick={() => window.print()} style={{ background: "#2563eb", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold" }}>Imprimer le bulletin</button>
+          <button onClick={() => window.print()} style={{ background: "#2563eb", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}>
+            <Printer size={18} /> Imprimer le bulletin
+          </button>
         </div>
 
         {studentBulletinData ? (
           <div className="bulletin-print" style={{ background: "white", padding: "20px", border: "1px solid #000", maxWidth: "900px", margin: "0 auto", fontFamily: "Arial, sans-serif", fontSize: "12px" }}>
-            
             <div style={{ textAlign: "center", borderBottom: "1px solid #000", paddingBottom: "10px", marginBottom: "10px" }}>
               <h2 style={{ margin: 0, fontSize: "16px" }}>LYCÉE TECHNIQUE BETHEL</h2>
               <p style={{ margin: "2px 0", fontSize: "10px" }}>Tel: 25473083/GSM:70166697/Adresse:06 BP 9047 Ouagadougou 06 Tanghin Secteur 24</p>
@@ -413,7 +415,7 @@ export default function Grades() {
             <div style={{ display: "flex", border: "1px solid #000" }}>
               <div style={{ flex: 1, padding: "5px", borderRight: "1px solid #000" }}>
                 <div>TOTAL COEFFICIENT: <strong>{studentBulletinData.resultatGeneral?.totalCoef}</strong></div>
-                <div>TOTAL PONDÉRÉ: <strong>{studentBulletinData.resultatGeneral?.moyenneGenerale * studentBulletinData.resultatGeneral?.totalCoef || 0}</strong></div>
+                <div>TOTAL PONDÉRÉ: <strong>{(studentBulletinData.resultatGeneral?.moyenneGenerale * studentBulletinData.resultatGeneral?.totalCoef || 0).toFixed(2)}</strong></div>
                 <div>MOYENNE SUR 20: <strong>{studentBulletinData.resultatGeneral?.moyenneGenerale}</strong></div>
                 <div>RETRAIT DE POINTS: 0</div>
                 <div>MOYENNE ANNUELLE: <strong>{studentBulletinData.resultatGeneral?.moyenneGenerale}</strong></div>
@@ -456,11 +458,16 @@ export default function Grades() {
         <div className="no-print"><Header title="Module d'Évaluations" /></div>
 
         <div className="no-print" style={{ background: "white", borderBottom: "1px solid #e2e8f0", padding: "0 30px", display: "flex", gap: "20px", overflowX: "auto" }}>
-          <button onClick={() => setActiveTab("programmation")} style={{ padding: "15px 10px", borderBottom: activeTab === "programmation" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "programmation" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap" }}><Calendar size={18} /> Programmation</button>
-          <button onClick={() => setActiveTab("saisie")} style={{ padding: "15px 10px", borderBottom: activeTab === "saisie" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "saisie" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap" }}><BookOpen size={18} /> Saisie</button>
-          <button onClick={() => setActiveTab("absences")} style={{ padding: "15px 10px", borderBottom: activeTab === "absences" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "absences" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap" }}><ClipboardList size={18} /> Absences</button>
-          <button onClick={() => setActiveTab("resultats")} style={{ padding: "15px 10px", borderBottom: activeTab === "resultats" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "resultats" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap" }}><BarChart3 size={18} /> Résultats</button>
-          <button onClick={() => setActiveTab("bulletins")} style={{ padding: "15px 10px", borderBottom: activeTab === "bulletins" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "bulletins" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap" }}><FileText size={18} /> Bulletins</button>
+          <button onClick={() => setActiveTab("programmation")} style={{ padding: "15px 10px", borderBottom: activeTab === "programmation" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "programmation" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: "8px" }}><Calendar size={18} /> Programmation</button>
+          
+          {/* ONGLET SAISIE (FICHE DE NOTES) */}
+          <button onClick={() => setActiveTab("saisie")} style={{ padding: "15px 10px", borderBottom: activeTab === "saisie" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "saisie" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: "8px" }}><BookOpen size={18} /> Saisie des Notes</button>
+          
+          <button onClick={() => setActiveTab("absences")} style={{ padding: "15px 10px", borderBottom: activeTab === "absences" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "absences" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: "8px" }}><ClipboardList size={18} /> Absences</button>
+          
+          <button onClick={() => setActiveTab("resultats")} style={{ padding: "15px 10px", borderBottom: activeTab === "resultats" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "resultats" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: "8px" }}><BarChart3 size={18} /> Résultats</button>
+          
+          <button onClick={() => setActiveTab("bulletins")} style={{ padding: "15px 10px", borderBottom: activeTab === "bulletins" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "bulletins" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: "8px" }}><FileText size={18} /> Bulletins</button>
         </div>
 
         <div style={{ padding: "30px" }} className="print-padding-reset">
@@ -481,15 +488,7 @@ export default function Grades() {
           {activeTab === "bulletins" && renderBulletins()}
         </div>
       </div>
-      <style>{`
-        @media print { 
-          .no-print { display: none !important; } 
-          .print-padding-reset { padding: 0 !important; } 
-          body { background: white !important; } 
-          .bulletin-print { border: none !important; padding: 0 !important; box-shadow: none !important; } 
-          .print-only { display: block !important; }
-        } 
-      `}</style>
+      <style>{`@media print { .no-print { display: none !important; } .print-padding-reset { padding: 0 !important; } body { background: white !important; } .print-only { display: block !important; } .bulletin-print { border: none !important; padding: 0 !important; box-shadow: none !important; } }`}</style>
     </div>
   );
 }
