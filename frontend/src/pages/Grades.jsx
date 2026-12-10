@@ -105,7 +105,7 @@ export default function Grades() {
       if (!selectedClass || !selectedSubject || !selectedPeriod) { setNotesData({}); return; }
       const data = allClassGrades.filter(g => g.subject_id === selectedSubject);
       const formattedNotes = {};
-      data.forEach(g => { formattedNotes[g.student_id] = { devoir: g.devoir_1, compo: g.composition }; });
+      data.forEach(g => { formattedNotes[g.student_id] = { note_1: g.note_1, note_2: g.note_2, note_3: g.note_3 }; });
       setNotesData(formattedNotes);
     };
     fetchExistingGrades();
@@ -117,16 +117,43 @@ export default function Grades() {
     setNotesData((prev) => ({ ...prev, [studentId]: { ...(prev[studentId] || {}), [field]: isNaN(numValue) ? "" : numValue } }));
   };
 
+  // Calcul de la moyenne sur 3 notes
+  const calculateMoyenne = (studentId) => {
+    const notes = notesData[studentId] || {};
+    const n1 = parseFloat(notes.note_1) || 0;
+    const n2 = parseFloat(notes.note_2) || 0;
+    const n3 = parseFloat(notes.note_3) || 0;
+    
+    const hasNotes = notes.note_1 !== "" && notes.note_1 !== undefined || 
+                     notes.note_2 !== "" && notes.note_2 !== undefined || 
+                     notes.note_3 !== "" && notes.note_3 !== undefined;
+
+    if (!hasNotes) return "";
+    
+    // Ici on fait la moyenne des 3 notes. Tu peux changer la formule si besoin.
+    const moyenne = (n1 + n2 + n3) / 3;
+    return moyenne.toFixed(2);
+  };
+
   const handleSaveNotes = async () => {
     if (!selectedClass || !selectedSubject || !selectedPeriod) return alert("Sélectionnez une matière.");
     setIsSaving(true);
+    
     const gradesToUpsert = Object.keys(notesData).map(studentId => ({
-      student_id: studentId, subject_id: selectedSubject, class_name: selectedClass, period: selectedPeriod, academic_year: ACADEMIC_YEAR,
-      devoir_1: notesData[studentId].devoir || null, composition: notesData[studentId].compo || null
-    })).filter(g => g.devoir_1 !== null || g.composition !== null);
+      student_id: studentId, 
+      subject_id: selectedSubject, 
+      class_name: selectedClass, 
+      period: selectedPeriod, 
+      academic_year: ACADEMIC_YEAR,
+      note_1: notesData[studentId].note_1 || null, 
+      note_2: notesData[studentId].note_2 || null,
+      note_3: notesData[studentId].note_3 || null
+    })).filter(g => g.note_1 !== null || g.note_2 !== null || g.note_3 !== null);
 
     if (gradesToUpsert.length === 0) { alert("Aucune note."); setIsSaving(false); return; }
+    
     const { error } = await supabase.from("grades").upsert(gradesToUpsert, { onConflict: 'student_id, subject_id, period, academic_year' });
+    
     if (error) alert("Erreur : " + error.message); else alert("Notes enregistrées !");
     
     const { data: gradesData } = await supabase.from("grades").select("*").eq("class_name", selectedClass).eq("period", selectedPeriod).eq("academic_year", ACADEMIC_YEAR);
@@ -155,10 +182,22 @@ export default function Grades() {
       let totalPoints = 0, totalCoef = 0;
       availableSubjects.forEach(subj => {
         const studentGrade = allClassGrades.find(g => g.student_id === student.id && g.subject_id === subj.subject_id);
-        if (studentGrade && (studentGrade.devoir_1 !== null || studentGrade.composition !== null)) {
-          const moyenneMatiere = ((studentGrade.devoir_1 || 0) + (studentGrade.composition || 0)) / 2;
-          totalPoints += (moyenneMatiere * subj.coefficient);
-          totalCoef += subj.coefficient;
+        if (studentGrade) {
+          const n1 = parseFloat(studentGrade.note_1) || 0;
+          const n2 = parseFloat(studentGrade.note_2) || 0;
+          const n3 = parseFloat(studentGrade.note_3) || 0;
+          
+          let moyenneMatiere = 0;
+          let count = 0;
+          if (studentGrade.note_1 !== null) { moyenneMatiere += n1; count++; }
+          if (studentGrade.note_2 !== null) { moyenneMatiere += n2; count++; }
+          if (studentGrade.note_3 !== null) { moyenneMatiere += n3; count++; }
+          
+          if (count > 0) {
+            moyenneMatiere = moyenneMatiere / count;
+            totalPoints += (moyenneMatiere * subj.coefficient);
+            totalCoef += subj.coefficient;
+          }
         }
       });
       const moyenneGenerale = totalCoef > 0 ? (totalPoints / totalCoef) : 0;
@@ -186,20 +225,31 @@ export default function Grades() {
 
     const matieresBulletin = availableSubjects.map(subj => {
       const grade = studentGrades.find(g => g.subject_id === subj.subject_id);
-      const dev = grade?.devoir_1 !== null && grade?.devoir_1 !== undefined ? grade.devoir_1 : "";
-      const comp = grade?.composition !== null && grade?.composition !== undefined ? grade.composition : "";
       let moy = ""; let moyPond = "";
-      if (dev !== "" || comp !== "") {
-        moy = (((parseFloat(dev) || 0) + (parseFloat(comp) || 0)) / 2).toFixed(2);
-        moyPond = (parseFloat(moy) * subj.coefficient).toFixed(2);
+      
+      if (grade) {
+        const n1 = parseFloat(grade.note_1) || 0;
+        const n2 = parseFloat(grade.note_2) || 0;
+        const n3 = parseFloat(grade.note_3) || 0;
+        let count = 0;
+        let sum = 0;
+        if (grade.note_1 !== null) { sum += n1; count++; }
+        if (grade.note_2 !== null) { sum += n2; count++; }
+        if (grade.note_3 !== null) { sum += n3; count++; }
+        
+        if (count > 0) {
+          moy = (sum / count).toFixed(2);
+          moyPond = (parseFloat(moy) * subj.coefficient).toFixed(2);
+        }
       }
+
       let appreciation = "-";
       if (moy !== "") {
         if (moy >= 16) appreciation = "Très bien"; else if (moy >= 14) appreciation = "Bien";
         else if (moy >= 12) appreciation = "Assez bien"; else if (moy >= 10) appreciation = "Passable";
         else if (moy >= 8) appreciation = "Insuffisant"; else appreciation = "Très faible";
       }
-      return { ...subj, dev, comp, moy, moyPond, appreciation };
+      return { ...subj, moy, moyPond, appreciation };
     });
 
     setStudentBulletinData({ student, matieresBulletin, resultatGeneral: studentResult, reportCard: studentReportCard });
@@ -207,12 +257,13 @@ export default function Grades() {
 
   // --- RENDUS ---
   const renderProgrammation = () => (
+    // ... (Le code de la programmation reste identique)
     <div style={{ background: "white", borderRadius: "12px", border: "1px solid #e2e8f0", overflow: "hidden" }}>
       <div style={{ padding: "20px", borderBottom: "1px solid #e2e8f0", background: "#f8fafc" }}>
         <h2 style={{ fontSize: "18px", color: "#1e293b", margin: 0, display: "flex", alignItems: "center", gap: "8px" }}><Calendar size={20} /> Programmation des Évaluations</h2>
       </div>
       {availableSubjects.length === 0 ? (
-        <p style={{ padding: "30px", textAlign: "center", color: "#64748b" }}>Aucune matière assignée à cette classe.</p>
+        <p style={{ padding: "30px", textAlign: "center", color: "#64748b" }}>Aucune matière assignée.</p>
       ) : (
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "14px" }}>
           <thead><tr style={{ background: "#f1f5f9", textAlign: "left", borderBottom: "1px solid #e2e8f0" }}><th style={{ padding: "12px" }}>Matière</th><th style={{ padding: "12px" }}>Professeur</th><th style={{ padding: "12px" }}>Date Devoir</th><th style={{ padding: "12px" }}>Date Composition</th></tr></thead>
@@ -231,6 +282,7 @@ export default function Grades() {
     </div>
   );
 
+  // --- LA SAISIE DES NOTES (FIDÈLE A TA PHOTO) ---
   const renderSaisie = () => {
     const classStudents = students.filter((s) => s.classe === selectedClass);
     return (
@@ -243,44 +295,65 @@ export default function Grades() {
           
           <button onClick={handleSaveNotes} disabled={isSaving || !selectedSubject} style={{ background: "#16a34a", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold" }}>Enregistrer</button>
           
-          {/* LE BOUTON IMPRIMER EST ICI */}
           <button onClick={() => window.print()} style={{ background: "#2563eb", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}>
             <Printer size={18} /> Imprimer la fiche
           </button>
         </div>
         
-        <div id="grades-print">
-          {/* En-tête qui n'apparaît qu'à l'impression */}
-          <div className="print-only" style={{ display: "none", textAlign: "center", marginBottom: "20px" }}>
+        <div id="grades-print" className="bulletin-print" style={{ background: "white", padding: "20px", maxWidth: "900px", margin: "0 auto", color: "black" }}>
+          
+          {/* En-tête de la fiche (visible à l'écran et à l'impression) */}
+          <div style={{ textAlign: "center", marginBottom: "20px" }}>
+            <div style={{ fontSize: "10px", display: "flex", justifyContent: "space-between", marginBottom: "10px" }}>
+              <span>{new Date().toLocaleDateString("fr-FR")} {new Date().toLocaleTimeString("fr-FR", {hour: '2-digit', minute:'2-digit'})}</span>
+              <span>frontend</span>
+            </div>
             <h1 style={{ fontSize: "20px", fontWeight: "bold", margin: 0 }}>LYCÉE TECHNIQUE BETHEL</h1>
-            <h2 style={{ fontSize: "16px", margin: "5px 0" }}>FICHE DE NOTES - {selectedPeriod}</h2>
+            <h2 style={{ fontSize: "16px", margin: "5px 0", textTransform: "uppercase" }}>Fiche de notes</h2>
             <p style={{ fontSize: "14px", fontWeight: "bold", margin: 0 }}>CLASSE : {selectedClass}</p>
-            <p style={{ fontSize: "13px", margin: "5px 0 0 0" }}>Matière : <strong>{currentSubjectInfo?.subjectName || "..."}</strong> | Professeur : <strong>{currentSubjectInfo?.teacherName || "..."}</strong></p>
+            <p style={{ fontSize: "13px", margin: "5px 0 0 0", fontStyle: "italic" }}>
+              Matière / Professeur : {currentSubjectInfo ? `${currentSubjectInfo.subjectName} / ${currentSubjectInfo.teacherName}` : "...................."}
+            </p>
           </div>
 
-          <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000" }}>
-            <thead><tr style={{ background: "#f1f5f9" }}><th style={{ border: "1px solid #000", padding: "8px" }}>Matricule</th><th style={{ border: "1px solid #000", padding: "8px" }}>Nom</th><th style={{ border: "1px solid #000", padding: "8px" }}>Devoir</th><th style={{ border: "1px solid #000", padding: "8px" }}>Compo</th><th style={{ border: "1px solid #000", padding: "8px" }}>Moy</th></tr></thead>
+          <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", fontSize: "13px" }}>
+            <thead>
+              <tr style={{ background: "#f1f5f9" }}>
+                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "left", width: "15%" }}>Matricule</th>
+                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "left", width: "45%" }}>Nom & Prénom</th>
+                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>Note 1</th>
+                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>Note 2</th>
+                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>Note 3</th>
+                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>Moyenne</th>
+              </tr>
+            </thead>
             <tbody>
               {classStudents.map(s => {
                 const notes = notesData[s.id] || {};
-                const moy = (notes.devoir !== undefined || notes.compo !== undefined) ? (((parseFloat(notes.devoir) || 0) + (parseFloat(notes.compo) || 0)) / 2).toFixed(2) : "";
                 return (
                 <tr key={s.id}>
-                  <td style={{ border: "1px solid #000", padding: "6px" }}>{s.matricule}</td>
+                  <td style={{ border: "1px solid #000", padding: "6px", color: "#2563eb", fontWeight: "bold" }}>{s.matricule}</td>
                   <td style={{ border: "1px solid #000", padding: "6px" }}>{s.nom} {s.prenom}</td>
-                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.devoir || ""} onChange={(e) => handleNoteChange(s.id, 'devoir', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} /></td>
-                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.compo || ""} onChange={(e) => handleNoteChange(s.id, 'compo', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} /></td>
-                  <td style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{moy}</td>
+                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.note_1 || ""} onChange={(e) => handleNoteChange(s.id, 'note_1', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} /></td>
+                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.note_2 || ""} onChange={(e) => handleNoteChange(s.id, 'note_2', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} /></td>
+                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.note_3 || ""} onChange={(e) => handleNoteChange(s.id, 'note_3', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} /></td>
+                  <td style={{ border: "1px solid #000", padding: "6px", textAlign: "center", fontWeight: "bold" }}>{calculateMoyenne(s.id)}</td>
                 </tr>
               )})}
             </tbody>
           </table>
+
+          <div style={{ marginTop: "40px", textAlign: "right", fontSize: "14px", fontWeight: "bold" }}>
+            Signature du professeur : ......................................................
+          </div>
         </div>
       </>
     );
   };
 
+  // --- ABSENCES ---
   const renderAbsences = () => {
+    // ... (identique)
     const classStudents = students.filter((s) => s.classe === selectedClass);
     return (
       <div style={{ background: "white", borderRadius: "12px", border: "1px solid #e2e8f0", overflow: "hidden" }}>
@@ -313,7 +386,9 @@ export default function Grades() {
     );
   };
 
+  // --- RESULTATS ---
   const renderResultats = () => {
+    // ... (identique)
     const results = getClassResults();
     return (
       <table style={{ width: "100%", borderCollapse: "collapse", background: "white" }}>
@@ -325,7 +400,9 @@ export default function Grades() {
     );
   };
 
+  // --- BULLETINS ---
   const renderBulletins = () => {
+    // ... (identique, utilise la même logique de moyenne)
     const classStudents = students.filter(s => s.classe === selectedClass);
 
     const renderSection = (titre, categorie, data) => {
@@ -345,8 +422,8 @@ export default function Grades() {
             <tr key={idx}>
               <td style={{ border: "1px solid #000", padding: "4px" }}>{m.subjectName}</td>
               <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{m.coefficient}</td>
-              <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{m.dev !== "" ? m.moy : ""}</td>
-              <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{m.moyPond !== "" ? m.moyPond : ""}</td>
+              <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{m.moy}</td>
+              <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{m.moyPond}</td>
               <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{m.appreciation}</td>
               <td style={{ border: "1px solid #000", padding: "4px", fontSize: "10px" }}>{m.teacherName}</td>
             </tr>
@@ -460,8 +537,7 @@ export default function Grades() {
         <div className="no-print" style={{ background: "white", borderBottom: "1px solid #e2e8f0", padding: "0 30px", display: "flex", gap: "20px", overflowX: "auto" }}>
           <button onClick={() => setActiveTab("programmation")} style={{ padding: "15px 10px", borderBottom: activeTab === "programmation" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "programmation" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: "8px" }}><Calendar size={18} /> Programmation</button>
           
-          {/* ONGLET SAISIE (FICHE DE NOTES) */}
-          <button onClick={() => setActiveTab("saisie")} style={{ padding: "15px 10px", borderBottom: activeTab === "saisie" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "saisie" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: "8px" }}><BookOpen size={18} /> Saisie des Notes</button>
+          <button onClick={() => setActiveTab("saisie")} style={{ padding: "15px 10px", borderBottom: activeTab === "saisie" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "saisie" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: "8px" }}><BookOpen size={18} /> Saisie (Fiche)</button>
           
           <button onClick={() => setActiveTab("absences")} style={{ padding: "15px 10px", borderBottom: activeTab === "absences" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "absences" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: "8px" }}><ClipboardList size={18} /> Absences</button>
           
