@@ -2,10 +2,10 @@ import React, { useState, useEffect } from "react";
 import { supabase } from "../lib/supabase";
 import Sidebar from "../components/Sidebar";
 import Header from "../components/Header";
-import { Printer, Filter, BookOpen, Save, BarChart3, Trophy, FileText, Calendar, User } from "lucide-react";
+import { Printer, BookOpen, Save, BarChart3, FileText, Calendar, ClipboardList } from "lucide-react";
 
 export default function Grades() {
-  const [activeTab, setActiveTab] = useState("programmation"); // programmation, saisie, resultats, bulletins
+  const [activeTab, setActiveTab] = useState("programmation");
   
   const [students, setStudents] = useState([]);
   const [subjects, setSubjects] = useState([]);
@@ -13,19 +13,17 @@ export default function Grades() {
   const [teachers, setTeachers] = useState([]);
   const [evaluations, setEvaluations] = useState([]);
   const [allClassGrades, setAllClassGrades] = useState([]);
+  const [reportCards, setReportCards] = useState([]);
   
   const [loading, setLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   
   const [selectedClass, setSelectedClass] = useState("");
-  const [selectedPeriod, setSelectedPeriod] = useState("T1"); 
+  const [selectedPeriod, setSelectedPeriod] = useState("S1"); 
   
-  // Pour la saisie
   const [selectedSubject, setSelectedSubject] = useState("");
-  const [activeEvalType, setActiveEvalType] = useState("Devoir"); // Devoir ou Composition
   const [notesData, setNotesData] = useState({});
 
-  // Pour les bulletins
   const [selectedStudentForBulletin, setSelectedStudentForBulletin] = useState(null);
   const [studentBulletinData, setStudentBulletinData] = useState(null);
 
@@ -44,12 +42,26 @@ export default function Grades() {
     if (assignData) setAssignments(assignData);
     const { data: teachersData } = await supabase.from("enseignants").select("*");
     if (teachersData) setTeachers(teachersData);
-    const { data: evalsData } = await supabase.from("evaluations").select("*").eq("academic_year", ACADEMIC_YEAR).eq("period", selectedPeriod);
-    if (evalsData) setEvaluations(evalsData);
     setLoading(false);
   };
 
-  useEffect(() => { fetchData(); }, [selectedPeriod, selectedClass]);
+  useEffect(() => { fetchData(); }, []);
+
+  useEffect(() => {
+    const fetchEvalsAndGrades = async () => {
+      if (!selectedClass || !selectedPeriod) return;
+      
+      const { data: evalsData } = await supabase.from("evaluations").select("*").eq("class_name", selectedClass).eq("period", selectedPeriod).eq("academic_year", ACADEMIC_YEAR);
+      if (evalsData) setEvaluations(evalsData);
+
+      const { data: gradesData } = await supabase.from("grades").select("*").eq("class_name", selectedClass).eq("period", selectedPeriod).eq("academic_year", ACADEMIC_YEAR);
+      if (gradesData) setAllClassGrades(gradesData);
+
+      const { data: reportsData } = await supabase.from("report_cards").select("*").eq("period", selectedPeriod).eq("academic_year", ACADEMIC_YEAR);
+      if (reportsData) setReportCards(reportsData);
+    };
+    fetchEvalsAndGrades();
+  }, [selectedClass, selectedPeriod, activeTab]);
 
   const classesList = [...new Set(students.map((s) => s.classe).filter(Boolean))].sort();
 
@@ -61,6 +73,7 @@ export default function Grades() {
       return { 
         ...a, 
         subjectName: subjectInfo ? subjectInfo.name : "Inconnue",
+        categorie: subjectInfo?.categorie || "Général",
         teacherName: teacherInfo ? `${teacherInfo.nom} ${teacherInfo.prenom}` : "Non assigné",
         coefficient: a.coefficient || 1
       };
@@ -68,7 +81,7 @@ export default function Grades() {
 
   const currentSubjectInfo = availableSubjects.find(s => String(s.subject_id) === String(selectedSubject));
 
-  // --- LOGIQUE DE PROGRAMMATION ---
+  // --- PROGRAMMATION ---
   const handleSaveEvaluation = async (subjectId, teacherId, type, date) => {
     if (!date) return; 
     const { error } = await supabase.from("evaluations").upsert([{
@@ -77,7 +90,7 @@ export default function Grades() {
     }], { onConflict: 'class_name, subject_id, period, type_evaluation, academic_year' });
 
     if (!error) {
-      const { data } = await supabase.from("evaluations").select("*").eq("academic_year", ACADEMIC_YEAR).eq("period", selectedPeriod);
+      const { data } = await supabase.from("evaluations").select("*").eq("class_name", selectedClass).eq("period", selectedPeriod).eq("academic_year", ACADEMIC_YEAR);
       if (data) setEvaluations(data);
     }
   };
@@ -87,19 +100,17 @@ export default function Grades() {
     return ev ? ev.date_evaluation : "";
   };
 
-  // --- LOGIQUE DE SAISIE ---
+  // --- SAISIE DES NOTES ---
   useEffect(() => {
     const fetchExistingGrades = async () => {
       if (!selectedClass || !selectedSubject || !selectedPeriod) { setNotesData({}); return; }
-      const { data } = await supabase.from("grades").select("*").eq("class_name", selectedClass).eq("subject_id", selectedSubject).eq("period", selectedPeriod).eq("academic_year", ACADEMIC_YEAR);
-      if (data) {
-        const formattedNotes = {};
-        data.forEach(g => { formattedNotes[g.student_id] = { devoir: g.devoir_1, compo: g.composition }; });
-        setNotesData(formattedNotes);
-      }
+      const data = allClassGrades.filter(g => g.subject_id === selectedSubject);
+      const formattedNotes = {};
+      data.forEach(g => { formattedNotes[g.student_id] = { devoir: g.devoir_1, compo: g.composition }; });
+      setNotesData(formattedNotes);
     };
     fetchExistingGrades();
-  }, [selectedClass, selectedSubject, selectedPeriod]);
+  }, [selectedSubject, allClassGrades]);
 
   const handleNoteChange = (studentId, field, value) => {
     let numValue = parseFloat(value);
@@ -108,7 +119,7 @@ export default function Grades() {
   };
 
   const handleSaveNotes = async () => {
-    if (!selectedClass || !selectedSubject || !selectedPeriod) return alert("Sélectionnez une période, classe et matière.");
+    if (!selectedClass || !selectedSubject || !selectedPeriod) return alert("Sélectionnez une matière.");
     setIsSaving(true);
     const gradesToUpsert = Object.keys(notesData).map(studentId => ({
       student_id: studentId, subject_id: selectedSubject, class_name: selectedClass, period: selectedPeriod, academic_year: ACADEMIC_YEAR,
@@ -118,34 +129,48 @@ export default function Grades() {
     if (gradesToUpsert.length === 0) { alert("Aucune note."); setIsSaving(false); return; }
     const { error } = await supabase.from("grades").upsert(gradesToUpsert, { onConflict: 'student_id, subject_id, period, academic_year' });
     if (error) alert("Erreur : " + error.message); else alert("Notes enregistrées !");
+    
+    // Recharger les notes
+    const { data: gradesData } = await supabase.from("grades").select("*").eq("class_name", selectedClass).eq("period", selectedPeriod).eq("academic_year", ACADEMIC_YEAR);
+    if (gradesData) setAllClassGrades(gradesData);
     setIsSaving(false);
   };
 
-  // --- CALCUL DES RÉSULTATS ET RANGS ---
-  useEffect(() => {
-    const fetchAllGrades = async () => {
-      if (!selectedClass || !selectedPeriod) return;
-      const { data } = await supabase.from("grades").select("*").eq("class_name", selectedClass).eq("period", selectedPeriod).eq("academic_year", ACADEMIC_YEAR);
-      if (data) setAllClassGrades(data);
+  // --- ABSENCES & CONDUITE ---
+  const handleUpdateReportCard = async (studentId, field, value) => {
+    const existing = reportCards.find(r => r.student_id === studentId);
+    
+    const payload = {
+      student_id: studentId,
+      period: selectedPeriod,
+      academic_year: ACADEMIC_YEAR,
+      [field]: value
     };
-    if (activeTab === "resultats" || activeTab === "bulletins") fetchAllGrades();
-  }, [selectedClass, selectedPeriod, activeTab]);
 
+    if (existing) {
+      await supabase.from("report_cards").update(payload).eq("id", existing.id);
+      setReportCards(prev => prev.map(r => r.student_id === studentId ? { ...r, [field]: value } : r));
+    } else {
+      const { data } = await supabase.from("report_cards").insert([payload]).select();
+      if (data) setReportCards(prev => [...prev, data[0]]);
+    }
+  };
+
+  // --- CALCULS ET RANGS ---
   const getClassResults = () => {
     const classStudents = students.filter(s => s.classe === selectedClass);
     const results = classStudents.map(student => {
-      let totalPoints = 0, totalCoef = 0, gradesCount = 0;
+      let totalPoints = 0, totalCoef = 0;
       availableSubjects.forEach(subj => {
         const studentGrade = allClassGrades.find(g => g.student_id === student.id && g.subject_id === subj.subject_id);
         if (studentGrade && (studentGrade.devoir_1 !== null || studentGrade.composition !== null)) {
           const moyenneMatiere = ((studentGrade.devoir_1 || 0) + (studentGrade.composition || 0)) / 2;
           totalPoints += (moyenneMatiere * subj.coefficient);
           totalCoef += subj.coefficient;
-          gradesCount++;
         }
       });
       const moyenneGenerale = totalCoef > 0 ? (totalPoints / totalCoef) : 0;
-      return { ...student, moyenneGenerale: totalCoef > 0 ? parseFloat(moyenneGenerale.toFixed(2)) : null, totalCoef, gradesCount };
+      return { ...student, moyenneGenerale: totalCoef > 0 ? parseFloat(moyenneGenerale.toFixed(2)) : null, totalCoef };
     });
 
     const sortedResults = [...results].sort((a, b) => {
@@ -165,6 +190,7 @@ export default function Grades() {
     const studentGrades = allClassGrades.filter(g => g.student_id === student.id);
     const results = getClassResults();
     const studentResult = results.find(r => r.id === student.id);
+    const studentReportCard = reportCards.find(r => r.student_id === student.id) || {};
 
     const matieresBulletin = availableSubjects.map(subj => {
       const grade = studentGrades.find(g => g.subject_id === subj.subject_id);
@@ -183,7 +209,8 @@ export default function Grades() {
       }
       return { ...subj, dev, comp, moy, moyPond, appreciation };
     });
-    setStudentBulletinData({ student, matieresBulletin, resultatGeneral: studentResult });
+
+    setStudentBulletinData({ student, matieresBulletin, resultatGeneral: studentResult, reportCard: studentReportCard });
   };
 
   // --- RENDUS ---
@@ -192,19 +219,23 @@ export default function Grades() {
       <div style={{ padding: "20px", borderBottom: "1px solid #e2e8f0", background: "#f8fafc" }}>
         <h2 style={{ fontSize: "18px", color: "#1e293b", margin: 0, display: "flex", alignItems: "center", gap: "8px" }}><Calendar size={20} /> Programmation des Évaluations</h2>
       </div>
-      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "14px" }}>
-        <thead><tr style={{ background: "#f1f5f9", textAlign: "left", borderBottom: "1px solid #e2e8f0" }}><th style={{ padding: "12px" }}>Matière</th><th style={{ padding: "12px" }}>Professeur</th><th style={{ padding: "12px" }}>Date Devoir</th><th style={{ padding: "12px" }}>Date Composition</th></tr></thead>
-        <tbody>
-          {availableSubjects.map(a => (
-            <tr key={a.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-              <td style={{ padding: "12px", fontWeight: "600", color: "#2563eb" }}>{a.subjectName}</td>
-              <td style={{ padding: "12px", color: "#64748b" }}>{a.teacherName}</td>
-              <td style={{ padding: "12px" }}><input type="date" defaultValue={getEvalDate(a.subject_id, 'Devoir')} onBlur={(e) => handleSaveEvaluation(a.subject_id, a.teacher_id, 'Devoir', e.target.value)} style={{ padding: "6px", borderRadius: "6px", border: "1px solid #cbd5e1" }} /></td>
-              <td style={{ padding: "12px" }}><input type="date" defaultValue={getEvalDate(a.subject_id, 'Composition')} onBlur={(e) => handleSaveEvaluation(a.subject_id, a.teacher_id, 'Composition', e.target.value)} style={{ padding: "6px", borderRadius: "6px", border: "1px solid #cbd5e1" }} /></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {availableSubjects.length === 0 ? (
+        <p style={{ padding: "30px", textAlign: "center", color: "#64748b" }}>Aucune matière assignée à cette classe. Allez dans "Enseignants" pour faire les assignations.</p>
+      ) : (
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "14px" }}>
+          <thead><tr style={{ background: "#f1f5f9", textAlign: "left", borderBottom: "1px solid #e2e8f0" }}><th style={{ padding: "12px" }}>Matière</th><th style={{ padding: "12px" }}>Professeur</th><th style={{ padding: "12px" }}>Date Devoir</th><th style={{ padding: "12px" }}>Date Composition</th></tr></thead>
+          <tbody>
+            {availableSubjects.map(a => (
+              <tr key={a.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                <td style={{ padding: "12px", fontWeight: "600", color: "#2563eb" }}>{a.subjectName} <span style={{fontSize: "11px", color: "#94a3b8"}}>({a.categorie})</span></td>
+                <td style={{ padding: "12px", color: "#64748b" }}>{a.teacherName}</td>
+                <td style={{ padding: "12px" }}><input type="date" defaultValue={getEvalDate(a.subject_id, 'Devoir')} onBlur={(e) => handleSaveEvaluation(a.subject_id, a.teacher_id, 'Devoir', e.target.value)} style={{ padding: "6px", borderRadius: "6px", border: "1px solid #cbd5e1" }} /></td>
+                <td style={{ padding: "12px" }}><input type="date" defaultValue={getEvalDate(a.subject_id, 'Composition')} onBlur={(e) => handleSaveEvaluation(a.subject_id, a.teacher_id, 'Composition', e.target.value)} style={{ padding: "6px", borderRadius: "6px", border: "1px solid #cbd5e1" }} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 
@@ -220,27 +251,58 @@ export default function Grades() {
           <button onClick={handleSaveNotes} disabled={isSaving || !selectedSubject} style={{ background: "#16a34a", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer" }}>Enregistrer</button>
         </div>
         <div id="grades-print">
-          <div style={{ textAlign: "center", marginBottom: "20px" }}>
-            <h1>LYCÉE TECHNIQUE BETHEL</h1>
-            <h2>FICHE DE NOTES - {selectedPeriod}</h2>
-            <p>CLASSE : {selectedClass} | Matière : {currentSubjectInfo?.subjectName || "..."} | Prof : {currentSubjectInfo?.teacherName || "..."}</p>
-          </div>
           <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000" }}>
             <thead><tr style={{ background: "#f1f5f9" }}><th style={{ border: "1px solid #000", padding: "8px" }}>Matricule</th><th style={{ border: "1px solid #000", padding: "8px" }}>Nom</th><th style={{ border: "1px solid #000", padding: "8px" }}>Devoir</th><th style={{ border: "1px solid #000", padding: "8px" }}>Compo</th><th style={{ border: "1px solid #000", padding: "8px" }}>Moy</th></tr></thead>
             <tbody>
-              {classStudents.map(s => (
+              {classStudents.map(s => {
+                const notes = notesData[s.id] || {};
+                const moy = (notes.devoir !== undefined || notes.compo !== undefined) ? (((parseFloat(notes.devoir) || 0) + (parseFloat(notes.compo) || 0)) / 2).toFixed(2) : "";
+                return (
                 <tr key={s.id}>
                   <td style={{ border: "1px solid #000", padding: "6px" }}>{s.matricule}</td>
                   <td style={{ border: "1px solid #000", padding: "6px" }}>{s.nom} {s.prenom}</td>
-                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notesData[s.id]?.devoir || ""} onChange={(e) => handleNoteChange(s.id, 'devoir', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center" }} /></td>
-                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notesData[s.id]?.compo || ""} onChange={(e) => handleNoteChange(s.id, 'compo', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center" }} /></td>
-                  <td style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{calculateMoyenne(s.id)}</td>
+                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.devoir || ""} onChange={(e) => handleNoteChange(s.id, 'devoir', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center" }} /></td>
+                  <td style={{ border: "1px solid #000", padding: "2px" }}><input disabled={!selectedSubject} type="number" max="20" value={notes.compo || ""} onChange={(e) => handleNoteChange(s.id, 'compo', e.target.value)} style={{ width: "100%", border: "none", textAlign: "center" }} /></td>
+                  <td style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{moy}</td>
                 </tr>
-              ))}
+              )})}
             </tbody>
           </table>
         </div>
       </>
+    );
+  };
+
+  const renderAbsences = () => {
+    const classStudents = students.filter((s) => s.classe === selectedClass);
+    return (
+      <div style={{ background: "white", borderRadius: "12px", border: "1px solid #e2e8f0", overflow: "hidden" }}>
+        <div style={{ padding: "20px", borderBottom: "1px solid #e2e8f0", background: "#f8fafc" }}>
+          <h2 style={{ fontSize: "18px", color: "#1e293b", margin: 0, display: "flex", alignItems: "center", gap: "8px" }}><ClipboardList size={20} /> Absences & Conduite</h2>
+        </div>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "14px" }}>
+          <thead><tr style={{ background: "#f1f5f9", textAlign: "left", borderBottom: "1px solid #e2e8f0" }}><th style={{ padding: "12px" }}>Nom</th><th style={{ padding: "12px" }}>Abs. Justifiées</th><th style={{ padding: "12px" }}>Abs. Non Just.</th><th style={{ padding: "12px" }}>Conduite</th></tr></thead>
+          <tbody>
+            {classStudents.map(s => {
+              const rc = reportCards.find(r => r.student_id === s.id) || {};
+              return (
+                <tr key={s.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                  <td style={{ padding: "12px", fontWeight: "600" }}>{s.nom} {s.prenom}</td>
+                  <td style={{ padding: "12px" }}><input type="number" defaultValue={rc.absences_justifiees || 0} onBlur={(e) => handleUpdateReportCard(s.id, 'absences_justifiees', parseInt(e.target.value))} style={{ width: "60px", padding: "6px", borderRadius: "6px", border: "1px solid #cbd5e1" }} /></td>
+                  <td style={{ padding: "12px" }}><input type="number" defaultValue={rc.absences_non_justifiees || 0} onBlur={(e) => handleUpdateReportCard(s.id, 'absences_non_justifiees', parseInt(e.target.value))} style={{ width: "60px", padding: "6px", borderRadius: "6px", border: "1px solid #cbd5e1" }} /></td>
+                  <td style={{ padding: "12px" }}>
+                    <select defaultValue={rc.conduite || "Bonne"} onChange={(e) => handleUpdateReportCard(s.id, 'conduite', e.target.value)} style={{ padding: "6px", borderRadius: "6px", border: "1px solid #cbd5e1" }}>
+                      <option value="Bonne">Bonne</option>
+                      <option value="Passable">Passable</option>
+                      <option value="Mauvaise">Mauvaise</option>
+                    </select>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     );
   };
 
@@ -256,8 +318,44 @@ export default function Grades() {
     );
   };
 
+  // --- LE BULLETIN DÉTAILLÉ ---
   const renderBulletins = () => {
     const classStudents = students.filter(s => s.classe === selectedClass);
+
+    // Fonction pour générer une section du bulletin
+    const renderSection = (titre, categorie, data) => {
+      const matieres = data.matieresBulletin.filter(m => m.categorie === categorie);
+      if (matieres.length === 0) return null;
+      
+      const totalCoef = matieres.reduce((sum, m) => sum + m.coefficient, 0);
+      const totalPond = matieres.reduce((sum, m) => sum + (parseFloat(m.moyPond) || 0), 0);
+      const moyenne = totalCoef > 0 ? (totalPond / totalCoef).toFixed(2) : "0.00";
+
+      return (
+        <>
+          <tr style={{ background: "#e2e8f0", fontWeight: "bold", textAlign: "center", fontSize: "12px" }}>
+            <td colSpan="6" style={{ border: "1px solid #000", padding: "4px" }}>{titre}</td>
+          </tr>
+          {matieres.map((m, idx) => (
+            <tr key={idx}>
+              <td style={{ border: "1px solid #000", padding: "4px" }}>{m.subjectName}</td>
+              <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{m.coefficient}</td>
+              <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{m.dev !== "" ? m.moy : ""}</td>
+              <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{m.moyPond !== "" ? m.moyPond : ""}</td>
+              <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{m.appreciation}</td>
+              <td style={{ border: "1px solid #000", padding: "4px", fontSize: "10px" }}>{m.teacherName}</td>
+            </tr>
+          ))}
+          <tr style={{ fontWeight: "bold" }}>
+            <td style={{ border: "1px solid #000", padding: "4px", textAlign: "right" }}>Total {titre.toLowerCase()}</td>
+            <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{totalCoef}</td>
+            <td colSpan="2" style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{totalPond}</td>
+            <td colSpan="2" style={{ border: "1px solid #000", padding: "4px", textAlign: "left" }}>Moyenne: {moyenne}</td>
+          </tr>
+        </>
+      );
+    };
+
     return (
       <div>
         <div className="no-print" style={{ display: "flex", gap: "10px", marginBottom: "20px" }}>
@@ -267,27 +365,84 @@ export default function Grades() {
           </select>
           <button onClick={() => window.print()} style={{ background: "#2563eb", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer" }}>Imprimer le bulletin</button>
         </div>
+
         {studentBulletinData ? (
-          <div className="bulletin-print" style={{ background: "white", padding: "40px", borderRadius: "8px", border: "1px solid #000", maxWidth: "900px", margin: "0 auto", fontFamily: "serif" }}>
-            <div style={{ textAlign: "center", borderBottom: "2px solid #000", paddingBottom: "15px", marginBottom: "20px" }}>
-              <h1 style={{ margin: 0, fontSize: "24px", textTransform: "uppercase" }}>LYCÉE TECHNIQUE BETHEL</h1>
-              <p style={{ margin: "5px 0", fontSize: "14px" }}>BULLETIN DE NOTES - {selectedPeriod}</p>
+          <div className="bulletin-print" style={{ background: "white", padding: "20px", border: "1px solid #000", maxWidth: "900px", margin: "0 auto", fontFamily: "Arial, sans-serif", fontSize: "12px" }}>
+            
+            {/* EN-TÊTE */}
+            <div style={{ textAlign: "center", borderBottom: "1px solid #000", paddingBottom: "10px", marginBottom: "10px" }}>
+              <h2 style={{ margin: 0, fontSize: "16px" }}>LYCÉE TECHNIQUE BETHEL</h2>
+              <p style={{ margin: "2px 0", fontSize: "10px" }}>Tel: 25473083/GSM:70166697/Adresse:06 BP 9047 Ouagadougou 06 Tanghin Secteur 24</p>
+              <h3 style={{ margin: "10px 0 5px 0", fontSize: "14px", textDecoration: "underline" }}>BULLETIN DE NOTES ANNUEL</h3>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "20px", fontSize: "14px" }}>
-              <div><strong>Nom :</strong> {studentBulletinData.student.nom}</div><div><strong>Prénoms :</strong> {studentBulletinData.student.prenom}</div>
-              <div><strong>Classe :</strong> {studentBulletinData.student.classe}</div><div><strong>Matricule :</strong> {studentBulletinData.student.matricule}</div>
+
+            {/* INFOS ELEVE */}
+            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "10px" }}>
+              <div>
+                <div>Classe: <strong>{studentBulletinData.student.classe}</strong></div>
+                <div>Nom: <strong>{studentBulletinData.student.nom}</strong></div>
+                <div>Matricule: <strong>{studentBulletinData.student.matricule}</strong></div>
+              </div>
+              <div>
+                <div>Prénoms: <strong>{studentBulletinData.student.prenom}</strong></div>
+                <div>Effectif: <strong>{classStudents.length}</strong></div>
+                <div>Né le: <strong>{studentBulletinData.student.date_naissance || "..."} à {studentBulletinData.student.lieu_naissance || "..."}</strong></div>
+              </div>
             </div>
-            <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", fontSize: "13px" }}>
-              <thead><tr style={{ background: "#e5e7eb", textAlign: "center" }}><th style={{ border: "1px solid #000", padding: "8px", textAlign: "left" }}>Matières</th><th style={{ border: "1px solid #000", padding: "8px" }}>Coef</th><th style={{ border: "1px solid #000", padding: "8px" }}>Devoir</th><th style={{ border: "1px solid #000", padding: "8px" }}>Compo</th><th style={{ border: "1px solid #000", padding: "8px" }}>Moy</th><th style={{ border: "1px solid #000", padding: "8px" }}>Appréciation</th></tr></thead>
+
+            {/* TABLEAU DES NOTES */}
+            <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", marginBottom: "10px" }}>
+              <thead>
+                <tr style={{ background: "#f1f5f9", textAlign: "center", fontSize: "11px" }}>
+                  <th style={{ border: "1px solid #000", padding: "4px", textAlign: "left" }}>Matières</th>
+                  <th style={{ border: "1px solid #000", padding: "4px" }}>Coef</th>
+                  <th style={{ border: "1px solid #000", padding: "4px" }}>Moy</th>
+                  <th style={{ border: "1px solid #000", padding: "4px" }}>Notes Pondérées</th>
+                  <th style={{ border: "1px solid #000", padding: "4px" }}>Appréciation</th>
+                  <th style={{ border: "1px solid #000", padding: "4px" }}>Professeur</th>
+                </tr>
+              </thead>
               <tbody>
-                {studentBulletinData.matieresBulletin.map((m, idx) => (
-                  <tr key={idx}><td style={{ border: "1px solid #000", padding: "6px" }}>{m.subjectName}</td><td style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{m.coefficient}</td><td style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{m.dev}</td><td style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{m.comp}</td><td style={{ border: "1px solid #000", padding: "6px", textAlign: "center", fontWeight: "bold" }}>{m.moy}</td><td style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{m.appreciation}</td></tr>
-                ))}
+                {renderSection("MATIÈRES SCIENTIFIQUES", "Scientifique", studentBulletinData)}
+                {renderSection("MATIÈRES LITTERAIRES", "Littéraire", studentBulletinData)}
+                {renderSection("MATIÈRES TECHNIQUES", "Technique", studentBulletinData)}
               </tbody>
             </table>
-            <div style={{ display: "flex", justifyContent: "space-between", border: "1px solid #000", padding: "10px", fontSize: "14px", fontWeight: "bold", marginTop: "10px" }}>
-              <div>Moyenne Générale : <span style={{ fontSize: "16px", color: "#2563eb" }}>{studentBulletinData.resultatGeneral?.moyenneGenerale?.toFixed(2) || "-"} / 20</span></div>
-              <div>Rang : {studentBulletinData.resultatGeneral?.rang || "-"}</div>
+
+            {/* BILAN GENERAL */}
+            <div style={{ display: "flex", border: "1px solid #000" }}>
+              <div style={{ flex: 1, padding: "5px", borderRight: "1px solid #000" }}>
+                <div>TOTAL COEFFICIENT: <strong>{studentBulletinData.resultatGeneral?.totalCoef}</strong></div>
+                <div>TOTAL PONDÉRÉ: <strong>{studentBulletinData.resultatGeneral?.moyenneGenerale * studentBulletinData.resultatGeneral?.totalCoef || 0}</strong></div>
+                <div>MOYENNE SUR 20: <strong>{studentBulletinData.resultatGeneral?.moyenneGenerale}</strong></div>
+                <div>RETRAIT DE POINTS: 0</div>
+                <div>MOYENNE ANNUELLE: <strong>{studentBulletinData.resultatGeneral?.moyenneGenerale}</strong></div>
+              </div>
+              <div style={{ flex: 1, padding: "5px" }}>
+                <div>RANG: <strong>{studentBulletinData.resultatGeneral?.rang} / {classStudents.length}</strong></div>
+                <div>MOYENNE DU SEMESTRE: <strong>{studentBulletinData.resultatGeneral?.moyenneGenerale}</strong></div>
+                <div>MOYENNE LA PLUS ÉLEVÉE: <strong>...</strong></div>
+                <div>MOYENNE LA PLUS FAIBLE: <strong>...</strong></div>
+                <div>NOMBRE D'HEURES D'ABSENCE:</div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginTop: "5px" }}>
+                  <span>JUSTIFIÉES: <strong>{studentBulletinData.reportCard?.absences_justifiees || 0} H</strong></span>
+                  <span>NON JUSTIFIÉES: <strong>{studentBulletinData.reportCard?.absences_non_justifiees || 0} H</strong></span>
+                </div>
+              </div>
+            </div>
+
+            {/* PIED DE PAGE */}
+            <div style={{ display: "flex", justifyContent: "space-between", marginTop: "20px", alignItems: "flex-end" }}>
+              <div style={{ width: "45%" }}>
+                <div style={{ borderBottom: "1px solid #000", marginBottom: "5px", paddingBottom: "2px" }}>APPRÉCIATION DU CONSEIL DES CLASSES</div>
+                <div style={{ fontStyle: "italic", fontWeight: "bold", textAlign: "center" }}>
+                  {studentBulletinData.resultatGeneral?.moyenneGenerale >= 10 ? "PASSABLE" : "TRÈS FAIBLE"}
+                </div>
+              </div>
+              <div style={{ width: "45%", textAlign: "center" }}>
+                <div>Ouagadougou le {new Date().toLocaleDateString("fr-FR")}</div>
+                <div style={{ marginTop: "20px" }}>Le Proviseur</div>
+              </div>
             </div>
           </div>
         ) : (<div className="no-print" style={{ textAlign: "center", padding: "50px", color: "#64748b" }}><FileText size={48} style={{ margin: "0 auto 20px auto", opacity: 0.5 }} /><p>Sélectionnez un élève pour générer son bulletin.</p></div>)}
@@ -302,10 +457,11 @@ export default function Grades() {
         <div className="no-print"><Header title="Module d'Évaluations" /></div>
 
         <div className="no-print" style={{ background: "white", borderBottom: "1px solid #e2e8f0", padding: "0 30px", display: "flex", gap: "20px", overflowX: "auto" }}>
-          <button onClick={() => setActiveTab("programmation")} style={{ padding: "15px 10px", borderBottom: activeTab === "programmation" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "programmation" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px", whiteSpace: "nowrap" }}><Calendar size={18} /> Programmation</button>
-          <button onClick={() => setActiveTab("saisie")} style={{ padding: "15px 10px", borderBottom: activeTab === "saisie" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "saisie" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px", whiteSpace: "nowrap" }}><BookOpen size={18} /> Saisie des Notes</button>
-          <button onClick={() => setActiveTab("resultats")} style={{ padding: "15px 10px", borderBottom: activeTab === "resultats" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "resultats" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px", whiteSpace: "nowrap" }}><BarChart3 size={18} /> Résultats & Rangs</button>
-          <button onClick={() => setActiveTab("bulletins")} style={{ padding: "15px 10px", borderBottom: activeTab === "bulletins" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "bulletins" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px", whiteSpace: "nowrap" }}><FileText size={18} /> Bulletins</button>
+          <button onClick={() => setActiveTab("programmation")} style={{ padding: "15px 10px", borderBottom: activeTab === "programmation" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "programmation" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap" }}><Calendar size={18} /> Programmation</button>
+          <button onClick={() => setActiveTab("saisie")} style={{ padding: "15px 10px", borderBottom: activeTab === "saisie" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "saisie" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap" }}><BookOpen size={18} /> Saisie</button>
+          <button onClick={() => setActiveTab("absences")} style={{ padding: "15px 10px", borderBottom: activeTab === "absences" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "absences" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap" }}><ClipboardList size={18} /> Absences</button>
+          <button onClick={() => setActiveTab("resultats")} style={{ padding: "15px 10px", borderBottom: activeTab === "resultats" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "resultats" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap" }}><BarChart3 size={18} /> Résultats</button>
+          <button onClick={() => setActiveTab("bulletins")} style={{ padding: "15px 10px", borderBottom: activeTab === "bulletins" ? "3px solid #2563eb" : "3px solid transparent", color: activeTab === "bulletins" ? "#2563eb" : "#64748b", background: "none", border: "none", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap" }}><FileText size={18} /> Bulletins</button>
         </div>
 
         <div style={{ padding: "30px" }} className="print-padding-reset">
@@ -321,6 +477,7 @@ export default function Grades() {
 
           {activeTab === "programmation" && renderProgrammation()}
           {activeTab === "saisie" && renderSaisie()}
+          {activeTab === "absences" && renderAbsences()}
           {activeTab === "resultats" && renderResultats()}
           {activeTab === "bulletins" && renderBulletins()}
         </div>
