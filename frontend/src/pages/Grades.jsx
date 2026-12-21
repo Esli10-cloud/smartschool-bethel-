@@ -23,16 +23,33 @@ const getPeriodLabel = (period) => ALL_PERIODS.find((p) => p.value === period)?.
 
 const isTechnicalClass = (className = "") => {
   const normalized = className.toUpperCase();
+
+  // Si la classe est explicitement marquée "Enseignement Général", elle va aux Trimestres
+  if (normalized.includes("ENSEIGNEMENT GÉNÉRAL") || normalized.includes("ENSEIGNEMENT GENERAL")) {
+    return false;
+  }
+
+  // Sinon, on vérifie tous les mots-clés du cycle technique
   return (
     normalized.includes("BEP") ||
     normalized.includes("CAP") ||
     normalized.includes("BT") ||
     normalized.includes("BAC PRO") ||
+    normalized.includes("BAC-PRO") ||
     normalized.includes("GÉNIE") ||
     normalized.includes("GENIE") ||
-    normalized.includes("TECH")
+    normalized.includes("TECH") ||
+    normalized.includes("G2") ||
+    normalized.includes("F2") ||
+    normalized.includes("COMPTABILITÉ") ||
+    normalized.includes("COMPTABILITE") ||
+    normalized.includes("ÉLECTRONIQUE") ||
+    normalized.includes("ELECTRONIQUE") ||
+    normalized.includes("MÉCANIQUE") ||
+    normalized.includes("MECANIQUE")
   );
 };
+
 
 export default function Grades() {
   const [activeTab, setActiveTab] = useState("programmation");
