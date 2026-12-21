@@ -736,18 +736,19 @@ export default function Grades() {
 
             {/* Bloc élève gauche / droite */}
             <div style={{ display: "flex", justifyContent: "space-between", gap: "16px", border: "1px solid #000", padding: "8px 10px", marginBottom: "10px" }}>
-              <div style={{ lineHeight: 1.5 }}>
-                <div>Classe: <strong>{studentBulletinData.student.classe}</strong></div>
-                <div>Nom: <strong>{studentBulletinData.student.nom}</strong></div>
-                <div>Matricule: <strong>{studentBulletinData.student.matricule}</strong></div>
-              </div>
-              <div style={{ lineHeight: 1.5, textAlign: "right" }}>
-                <div>Prénoms: <strong>{studentBulletinData.student.prenom}</strong></div>
-                <div>Effectif: <strong>{classStudents.length}</strong></div>
-                <div>Classe redoublée: <strong>{studentBulletinData.student.redoublant ? "Oui" : "Non"}</strong></div>
-                <div>Né le: <strong>{studentBulletinData.student.date_naissance || "..."} à {studentBulletinData.student.lieu_naissance || "..."}</strong></div>
-              </div>
-            </div>
+  <div style={{ lineHeight: 1.5, textAlign: "left" }}>
+    <div>Classe: <strong>{studentBulletinData.student.classe}</strong></div>
+    <div>Nom: <strong>{studentBulletinData.student.nom}</strong></div>
+    <div>Prénoms: <strong>{studentBulletinData.student.prenom}</strong></div>
+    <div>Matricule: <strong>{studentBulletinData.student.matricule}</strong></div>
+  </div>
+  <div style={{ lineHeight: 1.5, textAlign: "right" }}>
+    <div>Effectif: <strong>{classStudents.length}</strong></div>
+    <div>Classe redoublée: <strong>{studentBulletinData.student.redoublant ? "Oui" : "Non"}</strong></div>
+    <div>Né le: <strong>{studentBulletinData.student.date_naissance || "..."} à {studentBulletinData.student.lieu_naissance || "..."}</strong></div>
+  </div>
+</div>
+
 
             <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", marginBottom: "10px" }}>
               <thead>
@@ -880,7 +881,8 @@ export default function Grades() {
           )}
         </div>
       </div>
-      <style>{`@media print { .no-print { display: none !important; } .print-padding-reset { padding: 0 !important; } body { background: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .print-only { display: block !important; } .bulletin-print { border: none !important; padding: 0 !important; box-shadow: none !important; } }`}</style>
+      <style>{`@media print { @page { size: A4 portrait; margin: 8mm; } .no-print { display: none !important; } .print-padding-reset { padding: 0 !important; } body { background: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .print-only { display: block !important; } .bulletin-print { border: none !important; padding: 0 !important; box-shadow: none !important; } }`}</style>
+
     </div>
   );
 }
