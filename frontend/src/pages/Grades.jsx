@@ -24,12 +24,10 @@ const getPeriodLabel = (period) => ALL_PERIODS.find((p) => p.value === period)?.
 const isTechnicalClass = (className = "") => {
   const normalized = className.toUpperCase();
 
-  // Si la classe est explicitement marquée "Enseignement Général", elle va aux Trimestres
   if (normalized.includes("ENSEIGNEMENT GÉNÉRAL") || normalized.includes("ENSEIGNEMENT GENERAL")) {
     return false;
   }
 
-  // Sinon, on vérifie tous les mots-clés du cycle technique
   return (
     normalized.includes("BEP") ||
     normalized.includes("CAP") ||
@@ -49,7 +47,6 @@ const isTechnicalClass = (className = "") => {
     normalized.includes("MECANIQUE")
   );
 };
-
 
 export default function Grades() {
   const [activeTab, setActiveTab] = useState("programmation");
@@ -93,7 +90,6 @@ export default function Grades() {
     fetchData();
   }, []);
 
-  // Filtrage strict : Période -> Classes du cycle correspondant
   const classesList = useMemo(() => {
     const uniqueClasses = [...new Set(students.map((s) => s.classe).filter(Boolean))].sort();
     const cycle = getPeriodCycle(selectedPeriod);
@@ -102,7 +98,6 @@ export default function Grades() {
     );
   }, [students, selectedPeriod]);
 
-  // Synchronisation automatique de la classe dès que la période ou la liste change
   useEffect(() => {
     if (classesList.length === 0) {
       setSelectedClass("");
@@ -379,6 +374,12 @@ export default function Grades() {
     const studentResult = results.find((r) => String(r.id) === String(student.id));
     const studentReportCard = reportCards.find((r) => String(r.student_id) === String(student.id)) || {};
 
+    const validMoyennes = results
+      .map((r) => r.moyenneGenerale)
+      .filter((m) => m !== null && m !== undefined);
+    const maxMoy = validMoyennes.length > 0 ? Math.max(...validMoyennes).toFixed(2) : "-";
+    const minMoy = validMoyennes.length > 0 ? Math.min(...validMoyennes).toFixed(2) : "-";
+
     const matieresBulletin = availableSubjects.map((subj) => {
       const grade = studentGrades.find((g) => String(g.subject_id) === String(subj.subject_id));
       let moy = "";
@@ -413,6 +414,8 @@ export default function Grades() {
       matieresBulletin,
       resultatGeneral: studentResult,
       reportCard: studentReportCard,
+      maxMoy,
+      minMoy,
     });
   };
 
@@ -695,24 +698,50 @@ export default function Grades() {
         </div>
 
         {studentBulletinData ? (
-          <div className="bulletin-print" style={{ background: "white", padding: "20px", border: "1px solid #000", maxWidth: "900px", margin: "0 auto", fontFamily: "Arial, sans-serif", fontSize: "12px" }}>
-            <div style={{ textAlign: "center", borderBottom: "1px solid #000", paddingBottom: "10px", marginBottom: "10px" }}>
-              <h2 style={{ margin: 0, fontSize: "16px" }}>LYCÉE TECHNIQUE BETHEL</h2>
-              <p style={{ margin: "2px 0", fontSize: "10px" }}>Tel: 25473083/GSM:70166697/Adresse:06 BP 9047 Ouagadougou 06 Tanghin Secteur 24</p>
-              <h3 style={{ margin: "10px 0 5px 0", fontSize: "14px", textDecoration: "underline" }}>
+          <div className="bulletin-print" style={{ background: "white", padding: "20px", border: "1px solid #000", maxWidth: "900px", margin: "0 auto", fontFamily: "Arial, sans-serif", fontSize: "12px", color: "#000" }}>
+            {/* En-tête officiel 3 colonnes aligné sur le bulletin papier */}
+            <div style={{ display: "grid", gridTemplateColumns: "1.4fr 0.7fr 1fr", alignItems: "center", gap: "10px", borderBottom: "1.5px solid #000", paddingBottom: "10px", marginBottom: "10px" }}>
+              <div style={{ fontSize: "10px", lineHeight: 1.35, textAlign: "left" }}>
+                <div style={{ fontWeight: "bold", fontSize: "13px", textTransform: "uppercase" }}>LYCEE TECHNIQUE BETHEL</div>
+                <div>Tel: 25473083 | GSM: 70166697</div>
+                <div>
+                  Adresse: 06 BP 9047 Ouagadougou 06 Tanghuin Secteur 24 coté Ouest de la Mairie de Nongr-Massom derrière la Clinique Notre Dame de la Paix
+                </div>
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "center", alignItems: "center" }}>
+                <img
+                  src="/logo-bethel.png"
+                  alt="Logo Lycée Technique Bethel"
+                  style={{ width: "76px", height: "76px", objectFit: "contain" }}
+                  onError={(e) => {
+                    e.currentTarget.style.display = "none";
+                  }}
+                />
+              </div>
+
+              <div style={{ textAlign: "right", fontSize: "11px", fontWeight: "bold" }}>
+                Année scolaire: {ACADEMIC_YEAR}
+              </div>
+            </div>
+
+            <div style={{ textAlign: "center", marginBottom: "10px" }}>
+              <h3 style={{ margin: "4px 0", fontSize: "14px", fontWeight: "bold", textTransform: "uppercase", textDecoration: "underline" }}>
                 BULLETIN DE NOTES — {getPeriodLabel(studentBulletinData.period).toUpperCase()}
               </h3>
             </div>
 
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "10px" }}>
-              <div>
+            {/* Bloc élève gauche / droite */}
+            <div style={{ display: "flex", justifyContent: "space-between", gap: "16px", border: "1px solid #000", padding: "8px 10px", marginBottom: "10px" }}>
+              <div style={{ lineHeight: 1.5 }}>
                 <div>Classe: <strong>{studentBulletinData.student.classe}</strong></div>
                 <div>Nom: <strong>{studentBulletinData.student.nom}</strong></div>
                 <div>Matricule: <strong>{studentBulletinData.student.matricule}</strong></div>
               </div>
-              <div>
+              <div style={{ lineHeight: 1.5, textAlign: "right" }}>
                 <div>Prénoms: <strong>{studentBulletinData.student.prenom}</strong></div>
                 <div>Effectif: <strong>{classStudents.length}</strong></div>
+                <div>Classe redoublée: <strong>{studentBulletinData.student.redoublant ? "Oui" : "Non"}</strong></div>
                 <div>Né le: <strong>{studentBulletinData.student.date_naissance || "..."} à {studentBulletinData.student.lieu_naissance || "..."}</strong></div>
               </div>
             </div>
@@ -736,20 +765,20 @@ export default function Grades() {
             </table>
 
             <div style={{ display: "flex", border: "1px solid #000" }}>
-              <div style={{ flex: 1, padding: "5px", borderRight: "1px solid #000" }}>
+              <div style={{ flex: 1, padding: "6px", borderRight: "1px solid #000", lineHeight: 1.45 }}>
                 <div>TOTAL COEFFICIENT: <strong>{totalCoef}</strong></div>
                 <div>TOTAL PONDÉRÉ: <strong>{(moyGen * totalCoef).toFixed(2)}</strong></div>
                 <div>MOYENNE SUR 20: <strong>{studentBulletinData.resultatGeneral?.moyenneGenerale ?? "-"}</strong></div>
                 <div>RETRAIT DE POINTS: 0</div>
                 <div>MOYENNE PÉRIODE: <strong>{studentBulletinData.resultatGeneral?.moyenneGenerale ?? "-"}</strong></div>
               </div>
-              <div style={{ flex: 1, padding: "5px" }}>
+              <div style={{ flex: 1, padding: "6px", lineHeight: 1.45 }}>
                 <div>RANG: <strong>{studentBulletinData.resultatGeneral?.rang} / {classStudents.length}</strong></div>
                 <div>MOYENNE ({getPeriodLabel(studentBulletinData.period).toUpperCase()}): <strong>{studentBulletinData.resultatGeneral?.moyenneGenerale ?? "-"}</strong></div>
-                <div>MOYENNE LA PLUS ÉLEVÉE: <strong>...</strong></div>
-                <div>MOYENNE LA PLUS FAIBLE: <strong>...</strong></div>
+                <div>MOYENNE LA PLUS ÉLEVÉE: <strong>{studentBulletinData.maxMoy}</strong></div>
+                <div>MOYENNE LA PLUS FAIBLE: <strong>{studentBulletinData.minMoy}</strong></div>
                 <div>NOMBRE D'HEURES D'ABSENCE:</div>
-                <div style={{ display: "flex", justifyContent: "space-between", marginTop: "5px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginTop: "4px" }}>
                   <span>JUSTIFIÉES: <strong>{studentBulletinData.reportCard?.absences_justifiees || 0} H</strong></span>
                   <span>NON JUSTIFIÉES: <strong>{studentBulletinData.reportCard?.absences_non_justifiees || 0} H</strong></span>
                 </div>
@@ -848,7 +877,7 @@ export default function Grades() {
           )}
         </div>
       </div>
-      <style>{`@media print { .no-print { display: none !important; } .print-padding-reset { padding: 0 !important; } body { background: white !important; } .print-only { display: block !important; } .bulletin-print { border: none !important; padding: 0 !important; box-shadow: none !important; } }`}</style>
+      <style>{`@media print { .no-print { display: none !important; } .print-padding-reset { padding: 0 !important; } body { background: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .print-only { display: block !important; } .bulletin-print { border: none !important; padding: 0 !important; box-shadow: none !important; } }`}</style>
     </div>
   );
 }
