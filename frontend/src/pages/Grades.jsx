@@ -713,13 +713,9 @@ export default function Grades() {
                <img
   src="/logo.jpeg"
   alt="Logo Lycée Technique Bethel"
-  style={{
-    width: "76px",
-    height: "76px",
-    objectFit: "contain",
-    border: "1px dashed #64748b",
-  }}
+  style={{ width: "76px", height: "76px", objectFit: "contain" }}
 />
+
 
               </div>
 
