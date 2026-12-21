@@ -68,7 +68,7 @@ export default function Grades() {
   const [notesData, setNotesData] = useState({});
   const [studentBulletinData, setStudentBulletinData] = useState(null);
 
-  const ACADEMIC_YEAR = "2025-2026";
+  const ACADEMIC_YEAR = "2026-2027";
 
   const fetchData = async () => {
     setLoading(true);
@@ -710,14 +710,17 @@ export default function Grades() {
               </div>
 
               <div style={{ display: "flex", justifyContent: "center", alignItems: "center" }}>
-                <img
-                  src="/logo-bethel.png"
-                  alt="Logo Lycée Technique Bethel"
-                  style={{ width: "76px", height: "76px", objectFit: "contain" }}
-                  onError={(e) => {
-                    e.currentTarget.style.display = "none";
-                  }}
-                />
+               <img
+  src="/logo.jpeg"
+  alt="Logo Lycée Technique Bethel"
+  style={{
+    width: "76px",
+    height: "76px",
+    objectFit: "contain",
+    border: "1px dashed #64748b",
+  }}
+/>
+
               </div>
 
               <div style={{ textAlign: "right", fontSize: "11px", fontWeight: "bold" }}>
