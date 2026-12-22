@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { supabase } from "../lib/supabase";
 import Sidebar from "../components/Sidebar";
 import Header from "../components/Header";
-import { Printer, BookOpen, BarChart3, FileText, Calendar, ClipboardList } from "lucide-react";
+import { Printer, BookOpen, BarChart3, FileText, Calendar, ClipboardList, Download } from "lucide-react";
 
 const PERIOD_GROUPS = {
   trimestre: [
@@ -61,6 +61,8 @@ export default function Grades() {
 
   const [loading, setLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [printBlankSheet, setPrintBlankSheet] = useState(false);
+  const [printAllSubjects, setPrintAllSubjects] = useState(false);
 
   const [selectedPeriod, setSelectedPeriod] = useState("S1");
   const [selectedClass, setSelectedClass] = useState("");
@@ -296,6 +298,55 @@ export default function Grades() {
     setIsSaving(false);
   };
 
+  const handlePrintAllClassSheets = () => {
+    if (!selectedClass || availableSubjects.length === 0) return;
+    setPrintAllSubjects(true);
+    setTimeout(() => {
+      window.print();
+      setPrintAllSubjects(false);
+    }, 150);
+  };
+
+  const handleExportCsv = () => {
+    if (!selectedClass) return;
+    const classStudents = students.filter((s) => s.classe === selectedClass);
+    const subjectLabel = currentSubjectInfo?.subjectName || "Toutes_matieres";
+
+    const rows = [
+      ["Annee", "Periode", "Classe", "Matiere", "Matricule", "Nom", "Prenom", "Note 1", "Note 2", "Note 3", "Moyenne"],
+      ...classStudents.map((s) => {
+        const n = notesData[s.id] || {};
+        return [
+          ACADEMIC_YEAR,
+          selectedPeriod,
+          selectedClass,
+          subjectLabel,
+          s.matricule || "",
+          s.nom || "",
+          s.prenom || "",
+          printBlankSheet ? "" : (n.note_1 ?? ""),
+          printBlankSheet ? "" : (n.note_2 ?? ""),
+          printBlankSheet ? "" : (n.note_3 ?? ""),
+          printBlankSheet ? "" : calculateMoyenne(s.id),
+        ];
+      }),
+    ];
+
+    const csv = rows
+      .map((row) => row.map((val) => `"${String(val).replace(/"/g, '""')}"`).join(";"))
+      .join("\n");
+
+    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const safeClass = selectedClass.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const safeSubj = subjectLabel.replace(/[^a-zA-Z0-9_-]/g, "_");
+    link.href = url;
+    link.download = `fiche_${safeClass}_${safeSubj}_${selectedPeriod}${printBlankSheet ? "_vierge" : ""}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   // --- ABSENCES & CONDUITE ---
   const handleUpdateReportCard = async (studentId, field, value) => {
     const existing = reportCards.find((r) => String(r.student_id) === String(studentId));
@@ -305,7 +356,6 @@ export default function Grades() {
       academic_year: ACADEMIC_YEAR,
       [field]: value,
     };
-
     if (existing) {
       await supabase.from("report_cards").update(payload).eq("id", existing.id);
       setReportCards((prev) =>
@@ -473,7 +523,7 @@ export default function Grades() {
     const classStudents = students.filter((s) => s.classe === selectedClass);
     return (
       <>
-        <div className="no-print" style={{ display: "flex", gap: "10px", marginBottom: "20px" }}>
+        <div className="no-print" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", marginBottom: "20px" }}>
           <select
             value={selectedSubject}
             onChange={(e) => setSelectedSubject(e.target.value)}
@@ -488,6 +538,7 @@ export default function Grades() {
           </select>
 
           <button
+            type="button"
             onClick={handleSaveNotes}
             disabled={isSaving || !selectedSubject}
             style={{ background: "#16a34a", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold" }}
@@ -496,14 +547,46 @@ export default function Grades() {
           </button>
 
           <button
+            type="button"
             onClick={() => window.print()}
             style={{ background: "#2563eb", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}
           >
             <Printer size={18} /> Imprimer la fiche
           </button>
+
+          <button
+            type="button"
+            onClick={handlePrintAllClassSheets}
+            disabled={!selectedClass || availableSubjects.length === 0}
+            style={{ background: "#0f172a", color: "white", padding: "10px 16px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}
+          >
+            <Printer size={18} /> Imprimer toutes les matières
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={!selectedClass}
+            style={{ background: "#0284c7", color: "white", padding: "10px 16px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}
+          >
+            <Download size={18} /> Export CSV
+          </button>
+
+          <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer", fontWeight: "600", marginLeft: "4px" }}>
+            <input
+              type="checkbox"
+              checked={printBlankSheet}
+              onChange={(e) => setPrintBlankSheet(e.target.checked)}
+            />
+            Fiche vierge
+          </label>
         </div>
 
-        <div id="grades-print" className="bulletin-print" style={{ background: "white", padding: "20px", maxWidth: "900px", margin: "0 auto", color: "black" }}>
+        <div
+          id="grades-print"
+          className={`bulletin-print ${printBlankSheet ? "blank-print-sheet" : ""} ${printAllSubjects ? "no-print" : ""}`}
+          style={{ background: "white", padding: "20px", maxWidth: "900px", margin: "0 auto", color: "black" }}
+        >
           <div style={{ textAlign: "center", marginBottom: "20px" }}>
             <div style={{ fontSize: "10px", display: "flex", justifyContent: "space-between", marginBottom: "10px" }}>
               <span>{new Date().toLocaleDateString("fr-FR")} {new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</span>
@@ -536,15 +619,15 @@ export default function Grades() {
                     <td style={{ border: "1px solid #000", padding: "6px", color: "#2563eb", fontWeight: "bold" }}>{s.matricule}</td>
                     <td style={{ border: "1px solid #000", padding: "6px" }}>{s.nom} {s.prenom}</td>
                     <td style={{ border: "1px solid #000", padding: "2px" }}>
-                      <input disabled={!selectedSubject} type="number" min="0" max="20" step="0.25" value={notes.note_1 ?? ""} onChange={(e) => handleNoteChange(s.id, "note_1", e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} />
+                      <input className="print-note-value" disabled={!selectedSubject} type="number" min="0" max="20" step="0.25" value={notes.note_1 ?? ""} onChange={(e) => handleNoteChange(s.id, "note_1", e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} />
                     </td>
                     <td style={{ border: "1px solid #000", padding: "2px" }}>
-                      <input disabled={!selectedSubject} type="number" min="0" max="20" step="0.25" value={notes.note_2 ?? ""} onChange={(e) => handleNoteChange(s.id, "note_2", e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} />
+                      <input className="print-note-value" disabled={!selectedSubject} type="number" min="0" max="20" step="0.25" value={notes.note_2 ?? ""} onChange={(e) => handleNoteChange(s.id, "note_2", e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} />
                     </td>
                     <td style={{ border: "1px solid #000", padding: "2px" }}>
-                      <input disabled={!selectedSubject} type="number" min="0" max="20" step="0.25" value={notes.note_3 ?? ""} onChange={(e) => handleNoteChange(s.id, "note_3", e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} />
+                      <input className="print-note-value" disabled={!selectedSubject} type="number" min="0" max="20" step="0.25" value={notes.note_3 ?? ""} onChange={(e) => handleNoteChange(s.id, "note_3", e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} />
                     </td>
-                    <td style={{ border: "1px solid #000", padding: "6px", textAlign: "center", fontWeight: "bold" }}>{calculateMoyenne(s.id)}</td>
+                    <td className="print-note-value" style={{ border: "1px solid #000", padding: "6px", textAlign: "center", fontWeight: "bold" }}>{calculateMoyenne(s.id)}</td>
                   </tr>
                 );
               })}
@@ -555,6 +638,74 @@ export default function Grades() {
             Signature du professeur : ......................................................
           </div>
         </div>
+
+        {printAllSubjects && (
+          <div className="print-only" style={{ display: "none" }}>
+            {availableSubjects.map((subj) => {
+              const subjectGrades = allClassGrades.filter(
+                (g) => String(g.subject_id) === String(subj.subject_id)
+              );
+              return (
+                <div
+                  key={subj.id}
+                  className={`bulletin-print sheet-page-break ${printBlankSheet ? "blank-print-sheet" : ""}`}
+                  style={{ background: "white", padding: "20px", maxWidth: "900px", margin: "0 auto", color: "black" }}
+                >
+                  <div style={{ textAlign: "center", marginBottom: "16px" }}>
+                    <div style={{ fontSize: "10px", display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
+                      <span>{new Date().toLocaleDateString("fr-FR")} {new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</span>
+                      <span>{getPeriodLabel(selectedPeriod)}</span>
+                    </div>
+                    <h1 style={{ fontSize: "18px", fontWeight: "bold", margin: 0 }}>LYCÉE TECHNIQUE BETHEL</h1>
+                    <h2 style={{ fontSize: "14px", margin: "4px 0", textTransform: "uppercase" }}>Fiche de notes</h2>
+                    <p style={{ fontSize: "13px", fontWeight: "bold", margin: 0 }}>CLASSE : {selectedClass}</p>
+                    <p style={{ fontSize: "12px", margin: "4px 0 0 0", fontStyle: "italic" }}>
+                      Matière / Professeur : {subj.subjectName} / {subj.teacherName}
+                    </p>
+                  </div>
+
+                  <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", fontSize: "12px" }}>
+                    <thead>
+                      <tr style={{ background: "#f1f5f9" }}>
+                        <th style={{ border: "1px solid #000", padding: "6px", textAlign: "left", width: "15%" }}>Matricule</th>
+                        <th style={{ border: "1px solid #000", padding: "6px", textAlign: "left", width: "45%" }}>Nom & Prénom</th>
+                        <th style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>Note 1</th>
+                        <th style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>Note 2</th>
+                        <th style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>Note 3</th>
+                        <th style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>Moyenne</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {classStudents.map((s) => {
+                        const g = subjectGrades.find((item) => String(item.student_id) === String(s.id));
+                        const vals = [g?.note_1, g?.note_2, g?.note_3].filter(
+                          (v) => v !== null && v !== undefined && v !== ""
+                        );
+                        const moy = vals.length
+                          ? (vals.reduce((acc, v) => acc + parseFloat(v), 0) / vals.length).toFixed(2)
+                          : "";
+                        return (
+                          <tr key={s.id}>
+                            <td style={{ border: "1px solid #000", padding: "6px", color: "#2563eb", fontWeight: "bold" }}>{s.matricule}</td>
+                            <td style={{ border: "1px solid #000", padding: "6px" }}>{s.nom} {s.prenom}</td>
+                            <td className="print-note-value" style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{g?.note_1 ?? ""}</td>
+                            <td className="print-note-value" style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{g?.note_2 ?? ""}</td>
+                            <td className="print-note-value" style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{g?.note_3 ?? ""}</td>
+                            <td className="print-note-value" style={{ border: "1px solid #000", padding: "6px", textAlign: "center", fontWeight: "bold" }}>{moy}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+
+                  <div style={{ marginTop: "32px", textAlign: "right", fontSize: "13px", fontWeight: "bold" }}>
+                    Signature du professeur : ......................................................
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </>
     );
   };
@@ -699,7 +850,6 @@ export default function Grades() {
 
         {studentBulletinData ? (
           <div className="bulletin-print" style={{ background: "white", padding: "20px", border: "1px solid #000", maxWidth: "900px", margin: "0 auto", fontFamily: "Arial, sans-serif", fontSize: "12px", color: "#000" }}>
-            {/* En-tête officiel 3 colonnes aligné sur le bulletin papier */}
             <div style={{ display: "grid", gridTemplateColumns: "1.4fr 0.7fr 1fr", alignItems: "center", gap: "10px", borderBottom: "1.5px solid #000", paddingBottom: "10px", marginBottom: "10px" }}>
               <div style={{ fontSize: "10px", lineHeight: 1.35, textAlign: "left" }}>
                 <div style={{ fontWeight: "bold", fontSize: "13px", textTransform: "uppercase" }}>LYCEE TECHNIQUE BETHEL</div>
@@ -710,13 +860,11 @@ export default function Grades() {
               </div>
 
               <div style={{ display: "flex", justifyContent: "center", alignItems: "center" }}>
-               <img
-  src="/logo.jpeg"
-  alt="Logo Lycée Technique Bethel"
-  style={{ width: "76px", height: "76px", objectFit: "contain" }}
-/>
-
-
+                <img
+                  src="/logo.jpeg"
+                  alt="Logo Lycée Technique Bethel"
+                  style={{ width: "76px", height: "76px", objectFit: "contain" }}
+                />
               </div>
 
               <div style={{ textAlign: "right", fontSize: "11px", fontWeight: "bold" }}>
@@ -730,21 +878,19 @@ export default function Grades() {
               </h3>
             </div>
 
-            {/* Bloc élève gauche / droite */}
             <div style={{ display: "flex", justifyContent: "space-between", gap: "16px", border: "1px solid #000", padding: "8px 10px", marginBottom: "10px" }}>
-  <div style={{ lineHeight: 1.5, textAlign: "left" }}>
-    <div>Classe: <strong>{studentBulletinData.student.classe}</strong></div>
-    <div>Nom: <strong>{studentBulletinData.student.nom}</strong></div>
-    <div>Prénoms: <strong>{studentBulletinData.student.prenom}</strong></div>
-    <div>Matricule: <strong>{studentBulletinData.student.matricule}</strong></div>
-  </div>
-  <div style={{ lineHeight: 1.5, textAlign: "right" }}>
-    <div>Effectif: <strong>{classStudents.length}</strong></div>
-    <div>Classe redoublée: <strong>{studentBulletinData.student.redoublant ? "Oui" : "Non"}</strong></div>
-    <div>Né le: <strong>{studentBulletinData.student.date_naissance || "..."} à {studentBulletinData.student.lieu_naissance || "..."}</strong></div>
-  </div>
-</div>
-
+              <div style={{ lineHeight: 1.5, textAlign: "left" }}>
+                <div>Classe: <strong>{studentBulletinData.student.classe}</strong></div>
+                <div>Nom: <strong>{studentBulletinData.student.nom}</strong></div>
+                <div>Prénoms: <strong>{studentBulletinData.student.prenom}</strong></div>
+                <div>Matricule: <strong>{studentBulletinData.student.matricule}</strong></div>
+              </div>
+              <div style={{ lineHeight: 1.5, textAlign: "right" }}>
+                <div>Effectif: <strong>{classStudents.length}</strong></div>
+                <div>Classe redoublée: <strong>{studentBulletinData.student.redoublant ? "Oui" : "Non"}</strong></div>
+                <div>Né le: <strong>{studentBulletinData.student.date_naissance || "..."} à {studentBulletinData.student.lieu_naissance || "..."}</strong></div>
+              </div>
+            </div>
 
             <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", marginBottom: "10px" }}>
               <thead>
@@ -877,8 +1023,7 @@ export default function Grades() {
           )}
         </div>
       </div>
-      <style>{`@media print { @page { size: A4 portrait; margin: 8mm; } .no-print { display: none !important; } .print-padding-reset { padding: 0 !important; } body { background: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .print-only { display: block !important; } .bulletin-print { border: none !important; padding: 0 !important; box-shadow: none !important; } }`}</style>
-
+      <style>{`@media print { @page { size: A4 portrait; margin: 8mm; } .no-print { display: none !important; } .print-padding-reset { padding: 0 !important; } body { background: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .print-only { display: block !important; } .bulletin-print { border: none !important; padding: 0 !important; box-shadow: none !important; } .blank-print-sheet .print-note-value { color: transparent !important; } .sheet-page-break { page-break-after: always; break-after: page; } .sheet-page-break:last-child { page-break-after: auto; break-after: auto; } }`}</style>
     </div>
   );
 }
