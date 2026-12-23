@@ -48,6 +48,12 @@ const isTechnicalClass = (className = "") => {
   );
 };
 
+const parseNote = (v) => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = parseFloat(String(v).replace(",", "."));
+  return Number.isFinite(n) ? n : null;
+};
+
 export default function Grades() {
   const [activeTab, setActiveTab] = useState("programmation");
 
@@ -65,6 +71,8 @@ export default function Grades() {
   const [isSaving, setIsSaving] = useState(false);
   const [printBlankSheet, setPrintBlankSheet] = useState(false);
   const [printAllClasses, setPrintAllClasses] = useState(false);
+  const [printAllBulletins, setPrintAllBulletins] = useState(false);
+  const [showSignSheet, setShowSignSheet] = useState(false);
   const [selectedPeriod, setSelectedPeriod] = useState("S1");
   const [selectedClass, setSelectedClass] = useState("");
   const [selectedSubject, setSelectedSubject] = useState("");
@@ -108,12 +116,14 @@ export default function Grades() {
       setSelectedClass("");
       setSelectedSubject("");
       setStudentBulletinData(null);
+      setShowSignSheet(false);
       return;
     }
     if (!classesList.includes(selectedClass)) {
       setSelectedClass(classesList[0]);
       setSelectedSubject("");
       setStudentBulletinData(null);
+      setShowSignSheet(false);
     }
   }, [classesList, selectedClass]);
 
@@ -277,8 +287,8 @@ export default function Grades() {
   const calculateMoyenne = (studentId) => {
     const notes = notesData[studentId] || {};
     const values = [notes.note_1, notes.note_2, notes.note_3]
-      .filter((v) => v !== "" && v !== null && v !== undefined)
-      .map((v) => parseFloat(v));
+      .map(parseNote)
+      .filter((v) => v !== null);
     if (values.length === 0) return "";
     return (values.reduce((a, b) => a + b, 0) / values.length).toFixed(2);
   };
@@ -290,9 +300,9 @@ export default function Grades() {
     const gradesToUpsert = Object.keys(notesData)
       .map((studentId) => {
         const n = notesData[studentId] || {};
-        const n1 = n.note_1 === "" || n.note_1 === undefined ? null : parseFloat(n.note_1);
-        const n2 = n.note_2 === "" || n.note_2 === undefined ? null : parseFloat(n.note_2);
-        const n3 = n.note_3 === "" || n.note_3 === undefined ? null : parseFloat(n.note_3);
+        const n1 = parseNote(n.note_1);
+        const n2 = parseNote(n.note_2);
+        const n3 = parseNote(n.note_3);
         return {
           student_id: studentId,
           subject_id: selectedSubject,
@@ -549,14 +559,26 @@ export default function Grades() {
   // --- CALCULS ET RANGS ---
   const getClassResults = () => {
     const classStudents = students.filter((s) => s.classe === selectedClass);
+    const classStudentIds = new Set(classStudents.map((s) => String(s.id)));
+
+    const gradesForClass = allClassGrades.filter(
+      (g) =>
+        String(g.period || "") === String(selectedPeriod) &&
+        (!g.class_name || g.class_name === selectedClass || classStudentIds.has(String(g.student_id)))
+    );
+
     const results = classStudents.map((student) => {
       let totalPoints = 0;
       let totalCoef = 0;
 
+      const studentGrades = gradesForClass.filter(
+        (g) => String(g.student_id) === String(student.id)
+      );
+
       const subjectsToUse =
         availableSubjects.length > 0
           ? availableSubjects
-          : [...new Set(allClassGrades.map((g) => String(g.subject_id)))].map((subjectId) => {
+          : [...new Set(studentGrades.map((g) => String(g.subject_id)))].map((subjectId) => {
               const info = subjects.find((s) => String(s.id) === subjectId);
               return {
                 subject_id: subjectId,
@@ -568,20 +590,20 @@ export default function Grades() {
             });
 
       subjectsToUse.forEach((subj) => {
-        const studentGrade = allClassGrades.find(
-          (g) =>
-            String(g.student_id) === String(student.id) &&
-            String(g.subject_id) === String(subj.subject_id)
+        const grade = studentGrades.find(
+          (g) => String(g.subject_id) === String(subj.subject_id)
         );
-        if (studentGrade) {
-          const vals = [studentGrade.note_1, studentGrade.note_2, studentGrade.note_3]
-            .filter((v) => v !== null && v !== undefined && v !== "")
-            .map((v) => parseFloat(v));
-          if (vals.length > 0) {
-            const moyenneMatiere = vals.reduce((a, b) => a + b, 0) / vals.length;
-            totalPoints += moyenneMatiere * subj.coefficient;
-            totalCoef += subj.coefficient;
-          }
+        if (!grade) return;
+
+        const vals = [grade.note_1, grade.note_2, grade.note_3]
+          .map(parseNote)
+          .filter((v) => v !== null);
+
+        if (vals.length > 0) {
+          const moyenneMatiere = vals.reduce((a, b) => a + b, 0) / vals.length;
+          const coef = Number(subj.coefficient) > 0 ? Number(subj.coefficient) : 1;
+          totalPoints += moyenneMatiere * coef;
+          totalCoef += coef;
         }
       });
 
@@ -644,9 +666,8 @@ export default function Grades() {
     URL.revokeObjectURL(url);
   };
 
-  const handleGenerateBulletin = (student) => {
+  const buildBulletinData = (student, results) => {
     const studentGrades = allClassGrades.filter((g) => String(g.student_id) === String(student.id));
-    const results = getClassResults();
     const studentResult = results.find((r) => String(r.id) === String(student.id));
     const studentReportCard = reportCards.find((r) => String(r.student_id) === String(student.id)) || {};
 
@@ -663,8 +684,8 @@ export default function Grades() {
 
       if (grade) {
         const vals = [grade.note_1, grade.note_2, grade.note_3]
-          .filter((v) => v !== null && v !== undefined && v !== "")
-          .map((v) => parseFloat(v));
+          .map(parseNote)
+          .filter((v) => v !== null);
         if (vals.length > 0) {
           moy = (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2);
           moyPond = (parseFloat(moy) * subj.coefficient).toFixed(2);
@@ -684,7 +705,7 @@ export default function Grades() {
       return { ...subj, moy, moyPond, appreciation };
     });
 
-    setStudentBulletinData({
+    return {
       student,
       period: selectedPeriod,
       matieresBulletin,
@@ -692,7 +713,12 @@ export default function Grades() {
       reportCard: studentReportCard,
       maxMoy,
       minMoy,
-    });
+    };
+  };
+
+  const handleGenerateBulletin = (student) => {
+    const results = getClassResults();
+    setStudentBulletinData(buildBulletinData(student, results));
   };
 
   const renderProgrammation = () => (
@@ -1111,6 +1137,7 @@ export default function Grades() {
     const maxMoy = validMoyennes.length > 0 ? Math.max(...validMoyennes).toFixed(2) : "-";
     const minMoy = validMoyennes.length > 0 ? Math.min(...validMoyennes).toFixed(2) : "-";
     const admisCount = validMoyennes.filter((m) => m >= 10).length;
+    const admisLabel = validMoyennes.length > 0 ? `${admisCount} / ${results.length}` : "-";
 
     return (
       <div>
@@ -1169,7 +1196,7 @@ export default function Grades() {
           </button>
 
           <div style={{ marginLeft: "auto", fontSize: "13px", color: "#334155", fontWeight: "600" }}>
-            Effectif : {results.length} | Moy. classe : {moyenneClasse} | ≥ 10 : {admisCount}
+            Effectif : {results.length} | Moy. classe : {moyenneClasse} | ≥ 10/20 : {admisLabel}
           </div>
         </div>
 
@@ -1218,7 +1245,7 @@ export default function Grades() {
             <span>Moyenne de la classe : {moyenneClasse}</span>
             <span>Plus forte moyenne : {maxMoy}</span>
             <span>Plus faible moyenne : {minMoy}</span>
-            <span>Moyenne ≥ 10 : {admisCount} / {results.length}</span>
+            <span>Moyenne ≥ 10/20 : {admisLabel}</span>
           </div>
 
           <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", fontSize: "13px" }}>
@@ -1281,16 +1308,21 @@ export default function Grades() {
     );
   };
 
-  const renderBulletins = () => {
-    const classStudents = students.filter((s) => s.classe === selectedClass);
+  const renderBulletinCard = (data, classStudents) => {
+    const moyGen = data?.resultatGeneral?.moyenneGenerale ?? 0;
+    const totalCoef = data?.resultatGeneral?.totalCoef ?? 0;
+    const absenceHeures =
+      data?.reportCard?.absence_heures ??
+      Number(data?.reportCard?.absences_justifiees || 0) +
+        Number(data?.reportCard?.absences_non_justifiees || 0);
 
-    const renderSection = (titre, categorie, data) => {
+    const renderSection = (titre, categorie) => {
       const matieres = data.matieresBulletin.filter((m) => m.categorie === categorie);
       if (matieres.length === 0) return null;
 
-      const totalCoef = matieres.reduce((sum, m) => sum + m.coefficient, 0);
-      const totalPond = matieres.reduce((sum, m) => sum + (parseFloat(m.moyPond) || 0), 0);
-      const moyenne = totalCoef > 0 ? (totalPond / totalCoef).toFixed(2) : "0.00";
+      const totalCoefSec = matieres.reduce((sum, m) => sum + m.coefficient, 0);
+      const totalPondSec = matieres.reduce((sum, m) => sum + (parseFloat(m.moyPond) || 0), 0);
+      const moyenneSec = totalCoefSec > 0 ? (totalPondSec / totalCoefSec).toFixed(2) : "0.00";
 
       return (
         <>
@@ -1309,27 +1341,141 @@ export default function Grades() {
           ))}
           <tr style={{ fontWeight: "bold" }}>
             <td style={{ border: "1px solid #000", padding: "4px", textAlign: "right" }}>Total {titre.toLowerCase()}</td>
-            <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{totalCoef}</td>
-            <td colSpan="2" style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{totalPond.toFixed(2)}</td>
-            <td colSpan="2" style={{ border: "1px solid #000", padding: "4px", textAlign: "left" }}>Moyenne: {moyenne}</td>
+            <td style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{totalCoefSec}</td>
+            <td colSpan="2" style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>{totalPondSec.toFixed(2)}</td>
+            <td colSpan="2" style={{ border: "1px solid #000", padding: "4px", textAlign: "left" }}>Moyenne: {moyenneSec}</td>
           </tr>
         </>
       );
     };
 
-    const moyGen = studentBulletinData?.resultatGeneral?.moyenneGenerale ?? 0;
-    const totalCoef = studentBulletinData?.resultatGeneral?.totalCoef ?? 0;
-    const absenceHeures =
-      studentBulletinData?.reportCard?.absence_heures ??
-      Number(studentBulletinData?.reportCard?.absences_justifiees || 0) +
-        Number(studentBulletinData?.reportCard?.absences_non_justifiees || 0);
+    return (
+      <div
+        className="bulletin-print"
+        style={{ background: "white", padding: "20px", border: "1px solid #000", maxWidth: "900px", margin: "0 auto", fontFamily: "Arial, sans-serif", fontSize: "12px", color: "#000" }}
+      >
+        <div style={{ display: "grid", gridTemplateColumns: "1.4fr 0.7fr 1fr", alignItems: "center", gap: "10px", borderBottom: "1.5px solid #000", paddingBottom: "10px", marginBottom: "10px" }}>
+          <div style={{ fontSize: "10px", lineHeight: 1.35, textAlign: "left" }}>
+            <div style={{ fontWeight: "bold", fontSize: "13px", textTransform: "uppercase" }}>LYCEE TECHNIQUE BETHEL</div>
+            <div>Tel: 25473083 | GSM: 70166697</div>
+            <div>
+              Adresse: 06 BP 9047 Ouagadougou 06 Tanghuin Secteur 24 coté Ouest de la Mairie de Nongr-Massom derrière la Clinique Notre Dame de la Paix
+            </div>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "center", alignItems: "center" }}>
+            <img
+              src="/logo.jpeg"
+              alt="Logo Lycée Technique Bethel"
+              style={{ width: "76px", height: "76px", objectFit: "contain" }}
+            />
+          </div>
+
+          <div style={{ textAlign: "right", fontSize: "11px", fontWeight: "bold" }}>
+            Année scolaire: {ACADEMIC_YEAR}
+          </div>
+        </div>
+
+        <div style={{ textAlign: "center", marginBottom: "10px" }}>
+          <h3 style={{ margin: "4px 0", fontSize: "14px", fontWeight: "bold", textTransform: "uppercase", textDecoration: "underline" }}>
+            BULLETIN DE NOTES — {getPeriodLabel(data.period).toUpperCase()}
+          </h3>
+        </div>
+
+        <div style={{ display: "flex", justifyContent: "space-between", gap: "16px", border: "1px solid #000", padding: "8px 10px", marginBottom: "10px" }}>
+          <div style={{ lineHeight: 1.5, textAlign: "left" }}>
+            <div>Classe: <strong>{data.student.classe}</strong></div>
+            <div>Nom: <strong>{data.student.nom}</strong></div>
+            <div>Prénoms: <strong>{data.student.prenom}</strong></div>
+            <div>Matricule: <strong>{data.student.matricule}</strong></div>
+          </div>
+          <div style={{ lineHeight: 1.5, textAlign: "right" }}>
+            <div>Effectif: <strong>{classStudents.length}</strong></div>
+            <div>Classe redoublée: <strong>{data.student.redoublant ? "Oui" : "Non"}</strong></div>
+            <div>Né le: <strong>{data.student.date_naissance || "..."} à {data.student.lieu_naissance || "..."}</strong></div>
+          </div>
+        </div>
+
+        <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", marginBottom: "10px" }}>
+          <thead>
+            <tr style={{ background: "#f1f5f9", textAlign: "center", fontSize: "11px" }}>
+              <th style={{ border: "1px solid #000", padding: "4px", textAlign: "left" }}>Matières</th>
+              <th style={{ border: "1px solid #000", padding: "4px" }}>Coef</th>
+              <th style={{ border: "1px solid #000", padding: "4px" }}>Moy</th>
+              <th style={{ border: "1px solid #000", padding: "4px" }}>Notes Pondérées</th>
+              <th style={{ border: "1px solid #000", padding: "4px" }}>Appréciation</th>
+              <th style={{ border: "1px solid #000", padding: "4px" }}>Professeur</th>
+            </tr>
+          </thead>
+          <tbody>
+            {renderSection("MATIÈRES SCIENTIFIQUES", "Scientifique")}
+            {renderSection("MATIÈRES LITTERAIRES", "Littéraire")}
+            {renderSection("MATIÈRES TECHNIQUES", "Technique")}
+          </tbody>
+        </table>
+
+        <div style={{ display: "flex", border: "1px solid #000" }}>
+          <div style={{ flex: 1, padding: "6px", borderRight: "1px solid #000", lineHeight: 1.45 }}>
+            <div>TOTAL COEFFICIENT: <strong>{totalCoef}</strong></div>
+            <div>TOTAL PONDÉRÉ: <strong>{(moyGen * totalCoef).toFixed(2)}</strong></div>
+            <div>MOYENNE SUR 20: <strong>{data.resultatGeneral?.moyenneGenerale ?? "-"}</strong></div>
+            <div>RETRAIT DE POINTS: 0</div>
+            <div>MOYENNE PÉRIODE: <strong>{data.resultatGeneral?.moyenneGenerale ?? "-"}</strong></div>
+          </div>
+          <div style={{ flex: 1, padding: "6px", lineHeight: 1.45 }}>
+            <div>RANG: <strong>{data.resultatGeneral?.rang} / {classStudents.length}</strong></div>
+            <div>MOYENNE ({getPeriodLabel(data.period).toUpperCase()}): <strong>{data.resultatGeneral?.moyenneGenerale ?? "-"}</strong></div>
+            <div>MOYENNE LA PLUS ÉLEVÉE: <strong>{data.maxMoy}</strong></div>
+            <div>MOYENNE LA PLUS FAIBLE: <strong>{data.minMoy}</strong></div>
+            <div>ABSENCES: <strong>{absenceHeures} H</strong></div>
+            <div>CONDUITE: <strong>{data.reportCard?.conduite || "Bonne"}</strong></div>
+          </div>
+        </div>
+
+        <div style={{ display: "flex", justifyContent: "space-between", marginTop: "20px", alignItems: "flex-end" }}>
+          <div style={{ width: "45%" }}>
+            <div style={{ borderBottom: "1px solid #000", marginBottom: "5px", paddingBottom: "2px" }}>APPRÉCIATION DU CONSEIL DES CLASSES</div>
+            <div style={{ fontStyle: "italic", fontWeight: "bold", textAlign: "center" }}>
+              {moyGen >= 10 ? "PASSABLE" : "TRÈS FAIBLE"}
+            </div>
+          </div>
+          <div style={{ width: "45%", textAlign: "center" }}>
+            <div>Ouagadougou le {new Date().toLocaleDateString("fr-FR")}</div>
+            <div style={{ marginTop: "20px" }}>Le Proviseur</div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderBulletins = () => {
+    const classStudents = students.filter((s) => s.classe === selectedClass);
+    const results = getClassResults();
+
+    const triggerPrintAllBulletins = () => {
+      setShowSignSheet(false);
+      setPrintAllBulletins(true);
+      setTimeout(() => {
+        window.print();
+        setPrintAllBulletins(false);
+      }, 150);
+    };
+
+    const triggerPrintSignSheet = () => {
+      setPrintAllBulletins(false);
+      setShowSignSheet(true);
+      setTimeout(() => {
+        window.print();
+      }, 150);
+    };
 
     return (
       <div>
-        <div className="no-print" style={{ display: "flex", gap: "10px", marginBottom: "20px" }}>
+        <div className="no-print" style={{ display: "flex", flexWrap: "wrap", gap: "10px", marginBottom: "20px", alignItems: "center" }}>
           <select
             value={studentBulletinData?.student?.id ?? ""}
             onChange={(e) => {
+              setShowSignSheet(false);
               const student = classStudents.find((s) => String(s.id) === e.target.value);
               if (student) handleGenerateBulletin(student);
               else setStudentBulletinData(null);
@@ -1343,111 +1489,93 @@ export default function Grades() {
               </option>
             ))}
           </select>
+
           <button
-            onClick={() => window.print()}
-            style={{ background: "#2563eb", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}
+            type="button"
+            onClick={() => { setShowSignSheet(false); window.print(); }}
+            disabled={!studentBulletinData}
+            style={{ background: "#2563eb", color: "white", padding: "10px 16px", borderRadius: "8px", border: "none", cursor: studentBulletinData ? "pointer" : "not-allowed", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}
           >
             <Printer size={18} /> Imprimer le bulletin
           </button>
+
+          <button
+            type="button"
+            onClick={triggerPrintAllBulletins}
+            disabled={classStudents.length === 0}
+            style={{ background: "#0f172a", color: "white", padding: "10px 16px", borderRadius: "8px", border: "none", cursor: classStudents.length > 0 ? "pointer" : "not-allowed", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}
+          >
+            <Printer size={18} /> Imprimer tous les bulletins
+          </button>
+
+          <button
+            type="button"
+            onClick={triggerPrintSignSheet}
+            disabled={classStudents.length === 0}
+            style={{ background: "#16a34a", color: "white", padding: "10px 16px", borderRadius: "8px", border: "none", cursor: classStudents.length > 0 ? "pointer" : "not-allowed", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}
+          >
+            <FileText size={18} /> Fiche d'émargement
+          </button>
         </div>
 
-        {studentBulletinData ? (
-          <div className="bulletin-print" style={{ background: "white", padding: "20px", border: "1px solid #000", maxWidth: "900px", margin: "0 auto", fontFamily: "Arial, sans-serif", fontSize: "12px", color: "#000" }}>
-            <div style={{ display: "grid", gridTemplateColumns: "1.4fr 0.7fr 1fr", alignItems: "center", gap: "10px", borderBottom: "1.5px solid #000", paddingBottom: "10px", marginBottom: "10px" }}>
-              <div style={{ fontSize: "10px", lineHeight: 1.35, textAlign: "left" }}>
-                <div style={{ fontWeight: "bold", fontSize: "13px", textTransform: "uppercase" }}>LYCEE TECHNIQUE BETHEL</div>
-                <div>Tel: 25473083 | GSM: 70166697</div>
-                <div>
-                  Adresse: 06 BP 9047 Ouagadougou 06 Tanghuin Secteur 24 coté Ouest de la Mairie de Nongr-Massom derrière la Clinique Notre Dame de la Paix
-                </div>
-              </div>
-
-              <div style={{ display: "flex", justifyContent: "center", alignItems: "center" }}>
-                <img
-                  src="/logo.jpeg"
-                  alt="Logo Lycée Technique Bethel"
-                  style={{ width: "76px", height: "76px", objectFit: "contain" }}
-                />
-              </div>
-
-              <div style={{ textAlign: "right", fontSize: "11px", fontWeight: "bold" }}>
-                Année scolaire: {ACADEMIC_YEAR}
-              </div>
-            </div>
-
-            <div style={{ textAlign: "center", marginBottom: "10px" }}>
-              <h3 style={{ margin: "4px 0", fontSize: "14px", fontWeight: "bold", textTransform: "uppercase", textDecoration: "underline" }}>
-                BULLETIN DE NOTES — {getPeriodLabel(studentBulletinData.period).toUpperCase()}
+        {showSignSheet ? (
+          <div className="bulletin-print" style={{ background: "white", padding: "24px", border: "1px solid #000", maxWidth: "960px", margin: "0 auto", color: "#000" }}>
+            <div style={{ textAlign: "center", marginBottom: "16px" }}>
+              <h2 style={{ margin: 0, fontSize: "18px", fontWeight: "bold" }}>LYCÉE TECHNIQUE BETHEL</h2>
+              <h3 style={{ margin: "6px 0", fontSize: "14px", textTransform: "uppercase" }}>
+                Fiche de retrait / émargement des bulletins — {getPeriodLabel(selectedPeriod)}
               </h3>
+              <p style={{ margin: 0, fontSize: "13px", fontWeight: "bold" }}>
+                CLASSE : {selectedClass} | Effectif : {classStudents.length} | Année : {ACADEMIC_YEAR}
+              </p>
             </div>
-
-            <div style={{ display: "flex", justifyContent: "space-between", gap: "16px", border: "1px solid #000", padding: "8px 10px", marginBottom: "10px" }}>
-              <div style={{ lineHeight: 1.5, textAlign: "left" }}>
-                <div>Classe: <strong>{studentBulletinData.student.classe}</strong></div>
-                <div>Nom: <strong>{studentBulletinData.student.nom}</strong></div>
-                <div>Prénoms: <strong>{studentBulletinData.student.prenom}</strong></div>
-                <div>Matricule: <strong>{studentBulletinData.student.matricule}</strong></div>
-              </div>
-              <div style={{ lineHeight: 1.5, textAlign: "right" }}>
-                <div>Effectif: <strong>{classStudents.length}</strong></div>
-                <div>Classe redoublée: <strong>{studentBulletinData.student.redoublant ? "Oui" : "Non"}</strong></div>
-                <div>Né le: <strong>{studentBulletinData.student.date_naissance || "..."} à {studentBulletinData.student.lieu_naissance || "..."}</strong></div>
-              </div>
-            </div>
-
-            <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", marginBottom: "10px" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", fontSize: "12px" }}>
               <thead>
-                <tr style={{ background: "#f1f5f9", textAlign: "center", fontSize: "11px" }}>
-                  <th style={{ border: "1px solid #000", padding: "4px", textAlign: "left" }}>Matières</th>
-                  <th style={{ border: "1px solid #000", padding: "4px" }}>Coef</th>
-                  <th style={{ border: "1px solid #000", padding: "4px" }}>Moy</th>
-                  <th style={{ border: "1px solid #000", padding: "4px" }}>Notes Pondérées</th>
-                  <th style={{ border: "1px solid #000", padding: "4px" }}>Appréciation</th>
-                  <th style={{ border: "1px solid #000", padding: "4px" }}>Professeur</th>
+                <tr style={{ background: "#f1f5f9" }}>
+                  <th style={{ border: "1px solid #000", padding: "6px", width: "6%" }}>N°</th>
+                  <th style={{ border: "1px solid #000", padding: "6px", width: "14%" }}>Matricule</th>
+                  <th style={{ border: "1px solid #000", padding: "6px", textAlign: "left" }}>Nom & Prénom</th>
+                  <th style={{ border: "1px solid #000", padding: "6px", width: "10%" }}>Rang</th>
+                  <th style={{ border: "1px solid #000", padding: "6px", width: "12%" }}>Moyenne</th>
+                  <th style={{ border: "1px solid #000", padding: "6px", width: "26%" }}>Signature / Émargement</th>
                 </tr>
               </thead>
               <tbody>
-                {renderSection("MATIÈRES SCIENTIFIQUES", "Scientifique", studentBulletinData)}
-                {renderSection("MATIÈRES LITTERAIRES", "Littéraire", studentBulletinData)}
-                {renderSection("MATIÈRES TECHNIQUES", "Technique", studentBulletinData)}
+                {results.map((r, idx) => (
+                  <tr key={r.id}>
+                    <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>{idx + 1}</td>
+                    <td style={{ border: "1px solid #000", padding: "8px" }}>{r.matricule || "-"}</td>
+                    <td style={{ border: "1px solid #000", padding: "8px", fontWeight: "600" }}>{r.nom} {r.prenom}</td>
+                    <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>{r.rang}</td>
+                    <td style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>
+                      {r.moyenneGenerale !== null ? r.moyenneGenerale.toFixed(2) : "-"}
+                    </td>
+                    <td style={{ border: "1px solid #000", padding: "8px" }}></td>
+                  </tr>
+                ))}
               </tbody>
             </table>
-
-            <div style={{ display: "flex", border: "1px solid #000" }}>
-              <div style={{ flex: 1, padding: "6px", borderRight: "1px solid #000", lineHeight: 1.45 }}>
-                <div>TOTAL COEFFICIENT: <strong>{totalCoef}</strong></div>
-                <div>TOTAL PONDÉRÉ: <strong>{(moyGen * totalCoef).toFixed(2)}</strong></div>
-                <div>MOYENNE SUR 20: <strong>{studentBulletinData.resultatGeneral?.moyenneGenerale ?? "-"}</strong></div>
-                <div>RETRAIT DE POINTS: 0</div>
-                <div>MOYENNE PÉRIODE: <strong>{studentBulletinData.resultatGeneral?.moyenneGenerale ?? "-"}</strong></div>
-              </div>
-              <div style={{ flex: 1, padding: "6px", lineHeight: 1.45 }}>
-                <div>RANG: <strong>{studentBulletinData.resultatGeneral?.rang} / {classStudents.length}</strong></div>
-                <div>MOYENNE ({getPeriodLabel(studentBulletinData.period).toUpperCase()}): <strong>{studentBulletinData.resultatGeneral?.moyenneGenerale ?? "-"}</strong></div>
-                <div>MOYENNE LA PLUS ÉLEVÉE: <strong>{studentBulletinData.maxMoy}</strong></div>
-                <div>MOYENNE LA PLUS FAIBLE: <strong>{studentBulletinData.minMoy}</strong></div>
-                <div>ABSENCES: <strong>{absenceHeures} H</strong></div>
-                <div>CONDUITE: <strong>{studentBulletinData.reportCard?.conduite || "Bonne"}</strong></div>
-              </div>
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "space-between", marginTop: "20px", alignItems: "flex-end" }}>
-              <div style={{ width: "45%" }}>
-                <div style={{ borderBottom: "1px solid #000", marginBottom: "5px", paddingBottom: "2px" }}>APPRÉCIATION DU CONSEIL DES CLASSES</div>
-                <div style={{ fontStyle: "italic", fontWeight: "bold", textAlign: "center" }}>
-                  {moyGen >= 10 ? "PASSABLE" : "TRÈS FAIBLE"}
-                </div>
-              </div>
-              <div style={{ width: "45%", textAlign: "center" }}>
-                <div>Ouagadougou le {new Date().toLocaleDateString("fr-FR")}</div>
-                <div style={{ marginTop: "20px" }}>Le Proviseur</div>
-              </div>
+            <div style={{ marginTop: "24px", display: "flex", justifyContent: "space-between", fontSize: "12px", fontWeight: "bold" }}>
+              <span>Le Secrétariat</span>
+              <span>Date de remise : ____ / ____ / 202_</span>
             </div>
           </div>
-        ) : (
+        ) : studentBulletinData && !printAllBulletins ? (
+          renderBulletinCard(studentBulletinData, classStudents)
+        ) : !printAllBulletins ? (
           <div className="no-print" style={{ textAlign: "center", padding: "50px", color: "#64748b" }}>
             <FileText size={48} style={{ margin: "0 auto 20px auto", opacity: 0.5 }} />
-            <p>Sélectionnez un élève pour générer son bulletin.</p>
+            <p>Sélectionnez un élève, imprimez tous les bulletins ou ouvrez la fiche d'émargement.</p>
+          </div>
+        ) : null}
+
+        {printAllBulletins && (
+          <div className="print-only">
+            {classStudents.map((s) => (
+              <div key={s.id} className="sheet-page-break">
+                {renderBulletinCard(buildBulletinData(s, results), classStudents)}
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -1477,6 +1605,7 @@ export default function Grades() {
                 setSelectedPeriod(e.target.value);
                 setSelectedSubject("");
                 setStudentBulletinData(null);
+                setShowSignSheet(false);
               }}
               style={{ padding: "8px", borderRadius: "8px", border: "1px solid #cbd5e1", fontWeight: "bold" }}
             >
@@ -1499,6 +1628,7 @@ export default function Grades() {
                 setSelectedClass(e.target.value);
                 setSelectedSubject("");
                 setStudentBulletinData(null);
+                setShowSignSheet(false);
               }}
               style={{ padding: "8px", borderRadius: "8px", border: "1px solid #cbd5e1", fontWeight: "bold" }}
             >
