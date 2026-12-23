@@ -67,6 +67,8 @@ export default function Grades() {
   const [selectedClass, setSelectedClass] = useState("");
   const [selectedSubject, setSelectedSubject] = useState("");
   const [notesData, setNotesData] = useState({});
+  const [initialNotesSnapshot, setInitialNotesSnapshot] = useState("{}");
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [studentBulletinData, setStudentBulletinData] = useState(null);
 
   const ACADEMIC_YEAR = "2026-2027";
@@ -167,6 +169,11 @@ export default function Grades() {
     (s) => String(s.subject_id) === String(selectedSubject)
   );
 
+  const confirmLeaveUnsaved = () => {
+    if (!hasUnsavedChanges) return true;
+    return window.confirm("Des notes ne sont pas enregistrées. Continuer sans enregistrer ?");
+  };
+
   // --- PROGRAMMATION ---
   const handleSaveEvaluation = async (subjectId, teacherId, type, date) => {
     if (!date || !selectedClass) return;
@@ -210,6 +217,8 @@ export default function Grades() {
   useEffect(() => {
     if (!selectedClass || !selectedSubject || !selectedPeriod) {
       setNotesData({});
+      setInitialNotesSnapshot("{}");
+      setHasUnsavedChanges(false);
       return;
     }
     const data = allClassGrades.filter((g) => String(g.subject_id) === String(selectedSubject));
@@ -222,24 +231,28 @@ export default function Grades() {
       };
     });
     setNotesData(formattedNotes);
+    setInitialNotesSnapshot(JSON.stringify(formattedNotes));
+    setHasUnsavedChanges(false);
   }, [selectedClass, selectedSubject, selectedPeriod, allClassGrades]);
 
   const handleNoteChange = (studentId, field, value) => {
-    if (value === "") {
-      setNotesData((prev) => ({
-        ...prev,
-        [studentId]: { ...(prev[studentId] || {}), [field]: "" },
-      }));
-      return;
+    let nextValue = "";
+    if (value !== "") {
+      let numValue = parseFloat(value);
+      if (isNaN(numValue)) return;
+      if (numValue > 20) numValue = 20;
+      if (numValue < 0) numValue = 0;
+      nextValue = numValue;
     }
-    let numValue = parseFloat(value);
-    if (isNaN(numValue)) return;
-    if (numValue > 20) numValue = 20;
-    if (numValue < 0) numValue = 0;
-    setNotesData((prev) => ({
-      ...prev,
-      [studentId]: { ...(prev[studentId] || {}), [field]: numValue },
-    }));
+
+    setNotesData((prev) => {
+      const next = {
+        ...prev,
+        [studentId]: { ...(prev[studentId] || {}), [field]: nextValue },
+      };
+      setHasUnsavedChanges(JSON.stringify(next) !== initialNotesSnapshot);
+      return next;
+    });
   };
 
   const calculateMoyenne = (studentId) => {
@@ -284,8 +297,13 @@ export default function Grades() {
       .from("grades")
       .upsert(gradesToUpsert, { onConflict: "student_id, subject_id, period, academic_year" });
 
-    if (error) alert("Erreur : " + error.message);
-    else alert("Notes enregistrées !");
+    if (error) {
+      alert("Erreur : " + error.message);
+    } else {
+      alert("Notes enregistrées !");
+      setInitialNotesSnapshot(JSON.stringify(notesData));
+      setHasUnsavedChanges(false);
+    }
 
     const { data: gradesData } = await supabase
       .from("grades")
@@ -520,6 +538,11 @@ export default function Grades() {
 
   const renderSaisie = () => {
     const classStudents = students.filter((s) => s.classe === selectedClass);
+    const filledCount = classStudents.filter((s) => {
+      const n = notesData[s.id] || {};
+      return [n.note_1, n.note_2, n.note_3].some((v) => v !== "" && v !== null && v !== undefined);
+    }).length;
+
     return (
       <>
         <div className="no-print" style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
@@ -529,7 +552,10 @@ export default function Grades() {
             </span>
             <select
               value={selectedSubject}
-              onChange={(e) => setSelectedSubject(e.target.value)}
+              onChange={(e) => {
+                if (!confirmLeaveUnsaved()) return;
+                setSelectedSubject(e.target.value);
+              }}
               style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #86efac", minWidth: "220px", fontWeight: "600", background: "white" }}
             >
               <option value="">Sélectionner une matière...</option>
@@ -557,6 +583,18 @@ export default function Grades() {
             >
               <Printer size={16} /> Imprimer cette fiche
             </button>
+
+            {selectedSubject && (
+              <span style={{ fontSize: "12px", fontWeight: "700", color: "#334155", marginLeft: "auto" }}>
+                {filledCount} / {classStudents.length} saisis
+              </span>
+            )}
+
+            {hasUnsavedChanges && (
+              <span style={{ fontSize: "12px", fontWeight: "700", background: "#fef3c7", color: "#92400e", border: "1px solid #f59e0b", padding: "5px 10px", borderRadius: "999px" }}>
+                Modifications non enregistrées
+              </span>
+            )}
           </div>
 
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", background: "#f8fafc", border: "1px solid #e2e8f0", padding: "10px 14px", borderRadius: "10px" }}>
@@ -973,6 +1011,7 @@ export default function Grades() {
             <select
               value={selectedPeriod}
               onChange={(e) => {
+                if (!confirmLeaveUnsaved()) return;
                 setSelectedPeriod(e.target.value);
                 setSelectedSubject("");
                 setStudentBulletinData(null);
@@ -994,6 +1033,7 @@ export default function Grades() {
             <select
               value={selectedClass}
               onChange={(e) => {
+                if (!confirmLeaveUnsaved()) return;
                 setSelectedClass(e.target.value);
                 setSelectedSubject("");
                 setStudentBulletinData(null);
