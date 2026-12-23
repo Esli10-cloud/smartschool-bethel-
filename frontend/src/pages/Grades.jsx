@@ -584,16 +584,19 @@ export default function Grades() {
               <Printer size={16} /> Imprimer cette fiche
             </button>
 
-            {selectedSubject && (
-              <span style={{ fontSize: "12px", fontWeight: "700", color: "#334155", marginLeft: "auto" }}>
-                {filledCount} / {classStudents.length} saisis
-              </span>
-            )}
-
-            {hasUnsavedChanges && (
-              <span style={{ fontSize: "12px", fontWeight: "700", background: "#fef3c7", color: "#92400e", border: "1px solid #f59e0b", padding: "5px 10px", borderRadius: "999px" }}>
-                Modifications non enregistrées
-              </span>
+            {(selectedSubject || hasUnsavedChanges) && (
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", marginLeft: "auto", flexWrap: "wrap" }}>
+                {selectedSubject && (
+                  <span style={{ fontSize: "12px", fontWeight: "700", color: "#334155", whiteSpace: "nowrap" }}>
+                    {filledCount} / {classStudents.length} saisis
+                  </span>
+                )}
+                {hasUnsavedChanges && (
+                  <span style={{ fontSize: "12px", fontWeight: "700", background: "#fef3c7", color: "#92400e", border: "1px solid #f59e0b", padding: "5px 10px", borderRadius: "999px", whiteSpace: "nowrap" }}>
+                    Modifications non enregistrées
+                  </span>
+                )}
+              </div>
             )}
           </div>
 
