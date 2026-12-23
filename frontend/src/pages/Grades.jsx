@@ -172,14 +172,15 @@ export default function Grades() {
   const availableSubjects = assignments
     .filter((a) => a.class_name === selectedClass)
     .map((a) => {
-      const subjectInfo = subjects.find((s) => s.id === a.subject_id);
-      const teacherInfo = teachers.find((t) => t.id === a.teacher_id);
+      const subjectInfo = subjects.find((s) => String(s.id) === String(a.subject_id));
+      const teacherInfo = teachers.find((t) => String(t.id) === String(a.teacher_id));
+      const coef = Number(a.coefficient);
       return {
         ...a,
         subjectName: subjectInfo ? subjectInfo.name : "Inconnue",
         categorie: subjectInfo?.categorie || "Général",
         teacherName: teacherInfo ? `${teacherInfo.nom} ${teacherInfo.prenom}` : "Non assigné",
-        coefficient: a.coefficient || 1,
+        coefficient: Number.isFinite(coef) && coef > 0 ? coef : 1,
       };
     });
 
@@ -224,7 +225,7 @@ export default function Grades() {
   const getEvalDate = (subjectId, type) => {
     const ev = evaluations.find(
       (e) =>
-        e.subject_id === subjectId &&
+        String(e.subject_id) === String(subjectId) &&
         e.type_evaluation === type &&
         e.class_name === selectedClass
     );
@@ -552,9 +553,25 @@ export default function Grades() {
       let totalPoints = 0;
       let totalCoef = 0;
 
-      availableSubjects.forEach((subj) => {
+      const subjectsToUse =
+        availableSubjects.length > 0
+          ? availableSubjects
+          : [...new Set(allClassGrades.map((g) => String(g.subject_id)))].map((subjectId) => {
+              const info = subjects.find((s) => String(s.id) === subjectId);
+              return {
+                subject_id: subjectId,
+                subjectName: info?.name || "Inconnue",
+                categorie: info?.categorie || "Général",
+                teacherName: "Non assigné",
+                coefficient: 1,
+              };
+            });
+
+      subjectsToUse.forEach((subj) => {
         const studentGrade = allClassGrades.find(
-          (g) => String(g.student_id) === String(student.id) && String(g.subject_id) === String(subj.subject_id)
+          (g) =>
+            String(g.student_id) === String(student.id) &&
+            String(g.subject_id) === String(subj.subject_id)
         );
         if (studentGrade) {
           const vals = [studentGrade.note_1, studentGrade.note_2, studentGrade.note_3]
@@ -594,6 +611,37 @@ export default function Grades() {
       }
     }
     return sortedResults;
+  };
+
+  const handleExportResultsCsv = () => {
+    if (!selectedClass) return;
+    const results = getClassResults();
+    const rows = [
+      ["Annee", "Periode", "Classe", "Rang", "Matricule", "Nom", "Prenom", "Moyenne"],
+      ...results.map((r) => [
+        ACADEMIC_YEAR,
+        selectedPeriod,
+        selectedClass,
+        r.rang,
+        r.matricule || "",
+        r.nom || "",
+        r.prenom || "",
+        r.moyenneGenerale !== null ? r.moyenneGenerale.toFixed(2) : "",
+      ]),
+    ];
+
+    const csv = rows
+      .map((row) => row.map((val) => `"${String(val).replace(/"/g, '""')}"`).join(";"))
+      .join("\n");
+
+    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const safeClass = selectedClass.replace(/[^a-zA-Z0-9_-]/g, "_");
+    link.href = url;
+    link.download = `resultats_${safeClass}_${selectedPeriod}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleGenerateBulletin = (student) => {
@@ -1052,27 +1100,184 @@ export default function Grades() {
 
   const renderResultats = () => {
     const results = getClassResults();
+    const validMoyennes = results
+      .map((r) => r.moyenneGenerale)
+      .filter((m) => m !== null && m !== undefined);
+
+    const moyenneClasse =
+      validMoyennes.length > 0
+        ? (validMoyennes.reduce((a, b) => a + b, 0) / validMoyennes.length).toFixed(2)
+        : "-";
+    const maxMoy = validMoyennes.length > 0 ? Math.max(...validMoyennes).toFixed(2) : "-";
+    const minMoy = validMoyennes.length > 0 ? Math.min(...validMoyennes).toFixed(2) : "-";
+    const admisCount = validMoyennes.filter((m) => m >= 10).length;
+
     return (
-      <table style={{ width: "100%", borderCollapse: "collapse", background: "white" }}>
-        <thead>
-          <tr style={{ background: "#f1f5f9" }}>
-            <th style={{ padding: "10px" }}>Rang</th>
-            <th style={{ padding: "10px" }}>Nom</th>
-            <th style={{ padding: "10px" }}>Moyenne</th>
-          </tr>
-        </thead>
-        <tbody>
-          {results.map((r) => (
-            <tr key={r.id} style={{ borderBottom: "1px solid #e2e8f0" }}>
-              <td style={{ padding: "10px" }}>{r.rang}</td>
-              <td style={{ padding: "10px" }}>{r.nom} {r.prenom}</td>
-              <td style={{ padding: "10px", fontWeight: "bold", color: r.moyenneGenerale >= 10 ? "green" : "red" }}>
-                {r.moyenneGenerale !== null ? r.moyenneGenerale.toFixed(2) : "-"}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div>
+        <div
+          className="no-print"
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "10px",
+            marginBottom: "20px",
+            alignItems: "center",
+            background: "#f8fafc",
+            border: "1px solid #e2e8f0",
+            padding: "12px 14px",
+            borderRadius: "10px",
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => window.print()}
+            disabled={!selectedClass || results.length === 0}
+            style={{
+              background: "#2563eb",
+              color: "white",
+              padding: "9px 16px",
+              borderRadius: "8px",
+              border: "none",
+              cursor: !selectedClass || results.length === 0 ? "not-allowed" : "pointer",
+              fontWeight: "bold",
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+            }}
+          >
+            <Printer size={16} /> Imprimer les résultats
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportResultsCsv}
+            disabled={!selectedClass || results.length === 0}
+            style={{
+              background: "#0284c7",
+              color: "white",
+              padding: "9px 16px",
+              borderRadius: "8px",
+              border: "none",
+              cursor: !selectedClass || results.length === 0 ? "not-allowed" : "pointer",
+              fontWeight: "bold",
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+            }}
+          >
+            <Download size={16} /> Export CSV
+          </button>
+
+          <div style={{ marginLeft: "auto", fontSize: "13px", color: "#334155", fontWeight: "600" }}>
+            Effectif : {results.length} | Moy. classe : {moyenneClasse} | ≥ 10 : {admisCount}
+          </div>
+        </div>
+
+        <div
+          className="bulletin-print"
+          style={{
+            background: "white",
+            padding: "24px",
+            border: "1px solid #e2e8f0",
+            borderRadius: "12px",
+            maxWidth: "960px",
+            margin: "0 auto",
+            color: "#000",
+          }}
+        >
+          <div style={{ textAlign: "center", marginBottom: "18px" }}>
+            <div style={{ fontSize: "11px", display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
+              <span>
+                {new Date().toLocaleDateString("fr-FR")}{" "}
+                {new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
+              </span>
+              <span>Année scolaire : {ACADEMIC_YEAR}</span>
+            </div>
+            <h1 style={{ fontSize: "20px", fontWeight: "bold", margin: 0 }}>LYCÉE TECHNIQUE BETHEL</h1>
+            <h2 style={{ fontSize: "15px", margin: "5px 0", textTransform: "uppercase" }}>
+              Récapitulatif des résultats — {getPeriodLabel(selectedPeriod)}
+            </h2>
+            <p style={{ fontSize: "13px", fontWeight: "bold", margin: 0 }}>
+              CLASSE : {selectedClass || "-"} | Effectif : {results.length}
+            </p>
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "12px",
+              border: "1px solid #000",
+              padding: "8px 12px",
+              marginBottom: "14px",
+              fontSize: "12px",
+              fontWeight: "600",
+            }}
+          >
+            <span>Moyenne de la classe : {moyenneClasse}</span>
+            <span>Plus forte moyenne : {maxMoy}</span>
+            <span>Plus faible moyenne : {minMoy}</span>
+            <span>Moyenne ≥ 10 : {admisCount} / {results.length}</span>
+          </div>
+
+          <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", fontSize: "13px" }}>
+            <thead>
+              <tr style={{ background: "#f1f5f9" }}>
+                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "center", width: "10%" }}>Rang</th>
+                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "left", width: "16%" }}>Matricule</th>
+                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "left" }}>Nom & Prénom</th>
+                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "center", width: "16%" }}>Moyenne</th>
+                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "center", width: "16%" }}>Observation</th>
+              </tr>
+            </thead>
+            <tbody>
+              {results.length === 0 ? (
+                <tr>
+                  <td colSpan="5" style={{ border: "1px solid #000", padding: "16px", textAlign: "center", color: "#64748b" }}>
+                    Aucun élève trouvé pour cette classe.
+                  </td>
+                </tr>
+              ) : (
+                results.map((r) => {
+                  const hasMoy = r.moyenneGenerale !== null && r.moyenneGenerale !== undefined;
+                  const obs = !hasMoy ? "-" : r.moyenneGenerale >= 10 ? "Passable / Admis" : "Insuffisant";
+                  return (
+                    <tr key={r.id}>
+                      <td style={{ border: "1px solid #000", padding: "7px", textAlign: "center", fontWeight: "bold" }}>
+                        {r.rang}
+                      </td>
+                      <td style={{ border: "1px solid #000", padding: "7px", color: "#2563eb", fontWeight: "600" }}>
+                        {r.matricule || "-"}
+                      </td>
+                      <td style={{ border: "1px solid #000", padding: "7px", fontWeight: "600" }}>
+                        {r.nom} {r.prenom}
+                      </td>
+                      <td
+                        style={{
+                          border: "1px solid #000",
+                          padding: "7px",
+                          textAlign: "center",
+                          fontWeight: "bold",
+                          color: !hasMoy ? "#64748b" : r.moyenneGenerale >= 10 ? "#15803d" : "#b91c1c",
+                        }}
+                      >
+                        {hasMoy ? r.moyenneGenerale.toFixed(2) : "-"}
+                      </td>
+                      <td style={{ border: "1px solid #000", padding: "7px", textAlign: "center" }}>{obs}</td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+
+          <div style={{ marginTop: "32px", display: "flex", justifyContent: "space-between", fontSize: "13px", fontWeight: "bold" }}>
+            <span>Le Secrétariat</span>
+            <span>Le Proviseur : ........................................</span>
+          </div>
+        </div>
+      </div>
     );
   };
 
