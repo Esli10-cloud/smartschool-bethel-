@@ -58,6 +58,8 @@ export default function Grades() {
   const [evaluations, setEvaluations] = useState([]);
   const [allClassGrades, setAllClassGrades] = useState([]);
   const [reportCards, setReportCards] = useState([]);
+  const [absencesDraft, setAbsencesDraft] = useState({});
+  const [isSavingAbsences, setIsSavingAbsences] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -150,6 +152,22 @@ export default function Grades() {
     };
     fetchEvalsAndGrades();
   }, [selectedClass, selectedPeriod, activeTab]);
+
+  useEffect(() => {
+    const classStudents = students.filter((s) => s.classe === selectedClass);
+    const nextDraft = {};
+    classStudents.forEach((s) => {
+      const rc = reportCards.find((r) => String(r.student_id) === String(s.id)) || {};
+      const totalHours =
+        rc.absence_heures ??
+        Number(rc.absences_justifiees || 0) + Number(rc.absences_non_justifiees || 0);
+      nextDraft[s.id] = {
+        absence_heures: totalHours,
+        conduite: rc.conduite || "Bonne",
+      };
+    });
+    setAbsencesDraft(nextDraft);
+  }, [reportCards, selectedClass, students]);
 
   const availableSubjects = assignments
     .filter((a) => a.class_name === selectedClass)
@@ -412,24 +430,119 @@ export default function Grades() {
     URL.revokeObjectURL(url);
   };
 
-  // --- ABSENCES & CONDUITE ---
-  const handleUpdateReportCard = async (studentId, field, value) => {
-    const existing = reportCards.find((r) => String(r.student_id) === String(studentId));
-    const payload = {
-      student_id: studentId,
-      period: selectedPeriod,
-      academic_year: ACADEMIC_YEAR,
-      [field]: value,
-    };
-    if (existing) {
-      await supabase.from("report_cards").update(payload).eq("id", existing.id);
-      setReportCards((prev) =>
-        prev.map((r) => (String(r.student_id) === String(studentId) ? { ...r, [field]: value } : r))
-      );
-    } else {
-      const { data } = await supabase.from("report_cards").insert([payload]).select();
-      if (data?.[0]) setReportCards((prev) => [...prev, data[0]]);
+  // --- ABSENCE & CONDUITE ---
+  const handleAbsenceFieldChange = (studentId, field, value) => {
+    setAbsencesDraft((prev) => ({
+      ...prev,
+      [studentId]: {
+        ...(prev[studentId] || { absence_heures: 0, conduite: "Bonne" }),
+        [field]: field === "absence_heures" ? Math.max(0, parseFloat(value) || 0) : value,
+      },
+    }));
+  };
+
+  const handleResetAbsencesDraft = () => {
+    const classStudents = students.filter((s) => s.classe === selectedClass);
+    const nextDraft = {};
+    classStudents.forEach((s) => {
+      const rc = reportCards.find((r) => String(r.student_id) === String(s.id)) || {};
+      const totalHours =
+        rc.absence_heures ??
+        Number(rc.absences_justifiees || 0) + Number(rc.absences_non_justifiees || 0);
+      nextDraft[s.id] = {
+        absence_heures: totalHours,
+        conduite: rc.conduite || "Bonne",
+      };
+    });
+    setAbsencesDraft(nextDraft);
+  };
+
+  const handleSaveAllAbsences = async () => {
+    const classStudents = students.filter((s) => s.classe === selectedClass);
+    if (classStudents.length === 0) return;
+
+    setIsSavingAbsences(true);
+    const rows = classStudents.map((s) => {
+      const d = absencesDraft[s.id] || { absence_heures: 0, conduite: "Bonne" };
+      return {
+        student_id: s.id,
+        period: selectedPeriod,
+        academic_year: ACADEMIC_YEAR,
+        absence_heures: Number(d.absence_heures) || 0,
+        conduite: d.conduite || "Bonne",
+      };
+    });
+
+    const { error } = await supabase
+      .from("report_cards")
+      .upsert(rows, { onConflict: "student_id, period, academic_year" });
+
+    if (error) {
+      alert("Erreur lors de l'enregistrement : " + error.message);
+      setIsSavingAbsences(false);
+      return;
     }
+
+    const { data } = await supabase
+      .from("report_cards")
+      .select("*")
+      .eq("period", selectedPeriod)
+      .eq("academic_year", ACADEMIC_YEAR);
+
+    if (data) setReportCards(data);
+    setIsSavingAbsences(false);
+    alert("Absences et conduite enregistrées !");
+  };
+
+  const handleResetStudentAbsence = async (student) => {
+    const ok = window.confirm(
+      `Effacer l'absence et remettre la conduite à "Bonne" pour ${student.nom} ${student.prenom} ?`
+    );
+    if (!ok) return;
+
+    setIsSavingAbsences(true);
+    const { error } = await supabase
+      .from("report_cards")
+      .upsert(
+        [
+          {
+            student_id: student.id,
+            period: selectedPeriod,
+            academic_year: ACADEMIC_YEAR,
+            absence_heures: 0,
+            conduite: "Bonne",
+          },
+        ],
+        { onConflict: "student_id, period, academic_year" }
+      );
+
+    if (error) {
+      alert("Erreur : " + error.message);
+      setIsSavingAbsences(false);
+      return;
+    }
+
+    setReportCards((prev) => {
+      const exists = prev.some((r) => String(r.student_id) === String(student.id));
+      if (exists) {
+        return prev.map((r) =>
+          String(r.student_id) === String(student.id)
+            ? { ...r, absence_heures: 0, conduite: "Bonne" }
+            : r
+        );
+      }
+      return [
+        ...prev,
+        {
+          student_id: student.id,
+          period: selectedPeriod,
+          academic_year: ACADEMIC_YEAR,
+          absence_heures: 0,
+          conduite: "Bonne",
+        },
+      ];
+    });
+    setIsSavingAbsences(false);
   };
 
   // --- CALCULS ET RANGS ---
@@ -823,38 +936,110 @@ export default function Grades() {
     const classStudents = students.filter((s) => s.classe === selectedClass);
     return (
       <div style={{ background: "white", borderRadius: "12px", border: "1px solid #e2e8f0", overflow: "hidden" }}>
-        <div style={{ padding: "20px", borderBottom: "1px solid #e2e8f0", background: "#f8fafc" }}>
+        <div
+          style={{
+            padding: "16px 20px",
+            borderBottom: "1px solid #e2e8f0",
+            background: "#f8fafc",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "12px",
+          }}
+        >
           <h2 style={{ fontSize: "18px", color: "#1e293b", margin: 0, display: "flex", alignItems: "center", gap: "8px" }}>
-            <ClipboardList size={20} /> Absences & Conduite ({getPeriodLabel(selectedPeriod)})
+            <ClipboardList size={20} /> Absence & conduite ({getPeriodLabel(selectedPeriod)})
           </h2>
+          <div style={{ display: "flex", gap: "10px" }}>
+            <button
+              type="button"
+              disabled={isSavingAbsences}
+              onClick={handleResetAbsencesDraft}
+              style={{
+                background: "white",
+                color: "#334155",
+                border: "1px solid #cbd5e1",
+                padding: "8px 14px",
+                borderRadius: "8px",
+                fontWeight: "600",
+                cursor: "pointer",
+              }}
+            >
+              Annuler
+            </button>
+            <button
+              type="button"
+              disabled={isSavingAbsences}
+              onClick={handleSaveAllAbsences}
+              style={{
+                background: "#16a34a",
+                color: "white",
+                border: "none",
+                padding: "8px 16px",
+                borderRadius: "8px",
+                fontWeight: "700",
+                cursor: isSavingAbsences ? "not-allowed" : "pointer",
+              }}
+            >
+              {isSavingAbsences ? "Enregistrement..." : "Enregistrer"}
+            </button>
+          </div>
         </div>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "14px" }}>
           <thead>
             <tr style={{ background: "#f1f5f9", textAlign: "left", borderBottom: "1px solid #e2e8f0" }}>
               <th style={{ padding: "12px" }}>Nom</th>
-              <th style={{ padding: "12px" }}>Abs. Justifiées</th>
-              <th style={{ padding: "12px" }}>Abs. Non Just.</th>
+              <th style={{ padding: "12px" }}>Absence (h)</th>
               <th style={{ padding: "12px" }}>Conduite</th>
+              <th style={{ padding: "12px", textAlign: "center" }}>Action</th>
             </tr>
           </thead>
           <tbody>
             {classStudents.map((s) => {
-              const rc = reportCards.find((r) => String(r.student_id) === String(s.id)) || {};
+              const d = absencesDraft[s.id] || { absence_heures: 0, conduite: "Bonne" };
               return (
                 <tr key={s.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
                   <td style={{ padding: "12px", fontWeight: "600" }}>{s.nom} {s.prenom}</td>
                   <td style={{ padding: "12px" }}>
-                    <input type="number" defaultValue={rc.absences_justifiees || 0} onBlur={(e) => handleUpdateReportCard(s.id, "absences_justifiees", parseInt(e.target.value, 10) || 0)} style={{ width: "60px", padding: "6px", borderRadius: "6px", border: "1px solid #cbd5e1" }} />
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={d.absence_heures}
+                      onChange={(e) => handleAbsenceFieldChange(s.id, "absence_heures", e.target.value)}
+                      style={{ width: "85px", padding: "6px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
+                    />
                   </td>
                   <td style={{ padding: "12px" }}>
-                    <input type="number" defaultValue={rc.absences_non_justifiees || 0} onBlur={(e) => handleUpdateReportCard(s.id, "absences_non_justifiees", parseInt(e.target.value, 10) || 0)} style={{ width: "60px", padding: "6px", borderRadius: "6px", border: "1px solid #cbd5e1" }} />
-                  </td>
-                  <td style={{ padding: "12px" }}>
-                    <select defaultValue={rc.conduite || "Bonne"} onChange={(e) => handleUpdateReportCard(s.id, "conduite", e.target.value)} style={{ padding: "6px", borderRadius: "6px", border: "1px solid #cbd5e1" }}>
+                    <select
+                      value={d.conduite}
+                      onChange={(e) => handleAbsenceFieldChange(s.id, "conduite", e.target.value)}
+                      style={{ padding: "6px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
+                    >
                       <option value="Bonne">Bonne</option>
                       <option value="Passable">Passable</option>
                       <option value="Mauvaise">Mauvaise</option>
                     </select>
+                  </td>
+                  <td style={{ padding: "12px", textAlign: "center" }}>
+                    <button
+                      type="button"
+                      disabled={isSavingAbsences}
+                      onClick={() => handleResetStudentAbsence(s)}
+                      style={{
+                        background: "#fee2e2",
+                        color: "#b91c1c",
+                        border: "1px solid #fca5a5",
+                        borderRadius: "6px",
+                        padding: "5px 10px",
+                        fontSize: "12px",
+                        fontWeight: "600",
+                        cursor: "pointer",
+                      }}
+                    >
+                      Effacer
+                    </button>
                   </td>
                 </tr>
               );
@@ -929,6 +1114,10 @@ export default function Grades() {
 
     const moyGen = studentBulletinData?.resultatGeneral?.moyenneGenerale ?? 0;
     const totalCoef = studentBulletinData?.resultatGeneral?.totalCoef ?? 0;
+    const absenceHeures =
+      studentBulletinData?.reportCard?.absence_heures ??
+      Number(studentBulletinData?.reportCard?.absences_justifiees || 0) +
+        Number(studentBulletinData?.reportCard?.absences_non_justifiees || 0);
 
     return (
       <div>
@@ -1032,11 +1221,8 @@ export default function Grades() {
                 <div>MOYENNE ({getPeriodLabel(studentBulletinData.period).toUpperCase()}): <strong>{studentBulletinData.resultatGeneral?.moyenneGenerale ?? "-"}</strong></div>
                 <div>MOYENNE LA PLUS ÉLEVÉE: <strong>{studentBulletinData.maxMoy}</strong></div>
                 <div>MOYENNE LA PLUS FAIBLE: <strong>{studentBulletinData.minMoy}</strong></div>
-                <div>NOMBRE D'HEURES D'ABSENCE:</div>
-                <div style={{ display: "flex", justifyContent: "space-between", marginTop: "4px" }}>
-                  <span>JUSTIFIÉES: <strong>{studentBulletinData.reportCard?.absences_justifiees || 0} H</strong></span>
-                  <span>NON JUSTIFIÉES: <strong>{studentBulletinData.reportCard?.absences_non_justifiees || 0} H</strong></span>
-                </div>
+                <div>ABSENCES: <strong>{absenceHeures} H</strong></div>
+                <div>CONDUITE: <strong>{studentBulletinData.reportCard?.conduite || "Bonne"}</strong></div>
               </div>
             </div>
 
