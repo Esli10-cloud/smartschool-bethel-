@@ -1444,6 +1444,21 @@ export default function Grades() {
             <div style={{ marginTop: "20px" }}>Le Proviseur</div>
           </div>
         </div>
+
+        <div
+          style={{
+            marginTop: "18px",
+            paddingTop: "8px",
+            borderTop: "1px solid #000",
+            textAlign: "center",
+            fontSize: "11px",
+            fontWeight: "bold",
+            letterSpacing: "0.4px",
+            textTransform: "uppercase",
+          }}
+        >
+          PAS DE DUPLICATA — CONSERVER L’ORIGINAL.
+        </div>
       </div>
     );
   };
@@ -1480,7 +1495,7 @@ export default function Grades() {
               if (student) handleGenerateBulletin(student);
               else setStudentBulletinData(null);
             }}
-            style={{ padding: "10px", borderRadius: "8px", border: "1px solid #cbd5e1", minWidth: "250px" }}
+            style={{ padding: "10px", borderRadius: "8px", border: "1px solid #cbd5e1", minWidth: "220px" }}
           >
             <option value="">Sélectionner un élève pour voir son bulletin...</option>
             {classStudents.map((s) => (
