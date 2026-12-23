@@ -523,64 +523,77 @@ export default function Grades() {
     const classStudents = students.filter((s) => s.classe === selectedClass);
     return (
       <>
-        <div className="no-print" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", marginBottom: "20px" }}>
-          <select
-            value={selectedSubject}
-            onChange={(e) => setSelectedSubject(e.target.value)}
-            style={{ padding: "8px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
-          >
-            <option value="">Sélectionner une matière...</option>
-            {availableSubjects.map((a) => (
-              <option key={a.id} value={a.subject_id}>
-                {a.subjectName}
-              </option>
-            ))}
-          </select>
+               <div className="no-print" style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", background: "#f0fdf4", border: "1px solid #bbf7d0", padding: "12px 14px", borderRadius: "10px" }}>
+            <span style={{ fontSize: "12px", fontWeight: "700", color: "#166534", textTransform: "uppercase", marginRight: "4px" }}>
+              1. Saisie :
+            </span>
+            <select
+              value={selectedSubject}
+              onChange={(e) => setSelectedSubject(e.target.value)}
+              style={{ padding: "9px 12px", borderRadius: "8px", border: "1px solid #86efac", minWidth: "220px", fontWeight: "600", background: "white" }}
+            >
+              <option value="">Sélectionner une matière...</option>
+              {availableSubjects.map((a) => (
+                <option key={a.id} value={a.subject_id}>
+                  {a.subjectName}
+                </option>
+              ))}
+            </select>
 
-          <button
-            type="button"
-            onClick={handleSaveNotes}
-            disabled={isSaving || !selectedSubject}
-            style={{ background: "#16a34a", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold" }}
-          >
-            Enregistrer
-          </button>
+            <button
+              type="button"
+              onClick={handleSaveNotes}
+              disabled={isSaving || !selectedSubject}
+              style={{ background: !selectedSubject ? "#94a3b8" : "#16a34a", color: "white", padding: "9px 18px", borderRadius: "8px", border: "none", cursor: !selectedSubject ? "not-allowed" : "pointer", fontWeight: "bold" }}
+            >
+              {isSaving ? "Enregistrement..." : "Enregistrer"}
+            </button>
 
-          <button
-            type="button"
-            onClick={() => window.print()}
-            style={{ background: "#2563eb", color: "white", padding: "10px 18px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}
-          >
-            <Printer size={18} /> Imprimer la fiche
-          </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              disabled={!selectedSubject}
+              style={{ background: !selectedSubject ? "#94a3b8" : "#2563eb", color: "white", padding: "9px 16px", borderRadius: "8px", border: "none", cursor: !selectedSubject ? "not-allowed" : "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}
+            >
+              <Printer size={16} /> Imprimer cette fiche
+            </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={handlePrintAllClassSheets}
-            disabled={!selectedClass || availableSubjects.length === 0}
-            style={{ background: "#0f172a", color: "white", padding: "10px 16px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}
-          >
-            <Printer size={18} /> Imprimer toutes les matières
-          </button>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", background: "#f8fafc", border: "1px solid #e2e8f0", padding: "10px 14px", borderRadius: "10px" }}>
+            <span style={{ fontSize: "12px", fontWeight: "700", color: "#334155", textTransform: "uppercase", marginRight: "4px" }}>
+              2. Fiches & Export :
+            </span>
 
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            disabled={!selectedClass}
-            style={{ background: "#0284c7", color: "white", padding: "10px 16px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}
-          >
-            <Download size={18} /> Export CSV
-          </button>
+            <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer", fontWeight: "600", background: "white", padding: "7px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}>
+              <input
+                type="checkbox"
+                checked={printBlankSheet}
+                onChange={(e) => setPrintBlankSheet(e.target.checked)}
+              />
+              Fiche vierge (à l'impression)
+            </label>
 
-          <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer", fontWeight: "600", marginLeft: "4px" }}>
-            <input
-              type="checkbox"
-              checked={printBlankSheet}
-              onChange={(e) => setPrintBlankSheet(e.target.checked)}
-            />
-            Fiche vierge
-          </label>
+            <button
+              type="button"
+              onClick={handlePrintAllClassSheets}
+              disabled={!selectedClass || availableSubjects.length === 0}
+              style={{ background: "#0f172a", color: "white", padding: "9px 16px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}
+            >
+              <Printer size={16} /> Imprimer toutes les matières
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={!selectedClass}
+              style={{ background: "#0284c7", color: "white", padding: "9px 16px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}
+            >
+              <Download size={16} /> Export CSV
+            </button>
+          </div>
         </div>
+
 
         <div
           id="grades-print"
