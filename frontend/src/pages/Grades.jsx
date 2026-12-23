@@ -315,6 +315,54 @@ export default function Grades() {
     setIsSaving(false);
   };
 
+  const handleDeleteStudentGrades = async (student) => {
+    if (!selectedClass || !selectedSubject || !selectedPeriod) return;
+
+    const ok = window.confirm(
+      `Supprimer les notes de ${student.nom} ${student.prenom} pour cette matière (${getPeriodLabel(selectedPeriod)}) ?`
+    );
+    if (!ok) return;
+
+    setIsSaving(true);
+    const { error } = await supabase
+      .from("grades")
+      .delete()
+      .eq("student_id", student.id)
+      .eq("subject_id", selectedSubject)
+      .eq("class_name", selectedClass)
+      .eq("period", selectedPeriod)
+      .eq("academic_year", ACADEMIC_YEAR);
+
+    if (error) {
+      alert("Erreur lors de la suppression : " + error.message);
+      setIsSaving(false);
+      return;
+    }
+
+    setNotesData((prev) => {
+      const next = { ...prev };
+      delete next[student.id];
+      setInitialNotesSnapshot((snap) => {
+        const parsed = JSON.parse(snap || "{}");
+        delete parsed[student.id];
+        return JSON.stringify(parsed);
+      });
+      return next;
+    });
+
+    setAllClassGrades((prev) =>
+      prev.filter(
+        (g) =>
+          !(
+            String(g.student_id) === String(student.id) &&
+            String(g.subject_id) === String(selectedSubject)
+          )
+      )
+    );
+    setHasUnsavedChanges(false);
+    setIsSaving(false);
+  };
+
   const handlePrintAllClassesSheets = () => {
     if (classesList.length === 0) return;
     setPrintAllClasses(true);
@@ -655,12 +703,13 @@ export default function Grades() {
           <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid #000", fontSize: "13px" }}>
             <thead>
               <tr style={{ background: "#f1f5f9" }}>
-                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "left", width: "15%" }}>Matricule</th>
-                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "left", width: "45%" }}>Nom & Prénom</th>
+                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "left", width: "14%" }}>Matricule</th>
+                <th style={{ border: "1px solid #000", padding: "8px", textAlign: "left", width: "38%" }}>Nom & Prénom</th>
                 <th style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>Note 1</th>
                 <th style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>Note 2</th>
                 <th style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>Note 3</th>
                 <th style={{ border: "1px solid #000", padding: "8px", textAlign: "center" }}>Moyenne</th>
+                <th className="no-print" style={{ border: "1px solid #000", padding: "8px", textAlign: "center", width: "10%" }}>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -680,6 +729,25 @@ export default function Grades() {
                       <input className="print-note-value" disabled={!selectedSubject} type="number" min="0" max="20" step="0.25" value={notes.note_3 ?? ""} onChange={(e) => handleNoteChange(s.id, "note_3", e.target.value)} style={{ width: "100%", border: "none", textAlign: "center", outline: "none", background: "transparent" }} />
                     </td>
                     <td className="print-note-value" style={{ border: "1px solid #000", padding: "6px", textAlign: "center", fontWeight: "bold" }}>{calculateMoyenne(s.id)}</td>
+                    <td className="no-print" style={{ border: "1px solid #000", padding: "4px", textAlign: "center" }}>
+                      <button
+                        type="button"
+                        disabled={!selectedSubject || isSaving}
+                        onClick={() => handleDeleteStudentGrades(s)}
+                        style={{
+                          background: "#fee2e2",
+                          color: "#b91c1c",
+                          border: "1px solid #fca5a5",
+                          borderRadius: "6px",
+                          padding: "4px 8px",
+                          fontSize: "12px",
+                          fontWeight: "600",
+                          cursor: !selectedSubject ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        Effacer
+                      </button>
+                    </td>
                   </tr>
                 );
               })}
