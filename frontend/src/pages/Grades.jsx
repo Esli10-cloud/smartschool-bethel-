@@ -62,8 +62,7 @@ export default function Grades() {
   const [loading, setLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [printBlankSheet, setPrintBlankSheet] = useState(false);
-  const [printAllSubjects, setPrintAllSubjects] = useState(false);
-
+  const [printAllClasses, setPrintAllClasses] = useState(false);
   const [selectedPeriod, setSelectedPeriod] = useState("S1");
   const [selectedClass, setSelectedClass] = useState("");
   const [selectedSubject, setSelectedSubject] = useState("");
@@ -298,12 +297,12 @@ export default function Grades() {
     setIsSaving(false);
   };
 
-  const handlePrintAllClassSheets = () => {
-    if (!selectedClass || availableSubjects.length === 0) return;
-    setPrintAllSubjects(true);
+  const handlePrintAllClassesSheets = () => {
+    if (classesList.length === 0) return;
+    setPrintAllClasses(true);
     setTimeout(() => {
       window.print();
-      setPrintAllSubjects(false);
+      setPrintAllClasses(false);
     }, 150);
   };
 
@@ -523,7 +522,7 @@ export default function Grades() {
     const classStudents = students.filter((s) => s.classe === selectedClass);
     return (
       <>
-               <div className="no-print" style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
+        <div className="no-print" style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", background: "#f0fdf4", border: "1px solid #bbf7d0", padding: "12px 14px", borderRadius: "10px" }}>
             <span style={{ fontSize: "12px", fontWeight: "700", color: "#166534", textTransform: "uppercase", marginRight: "4px" }}>
               1. Saisie :
@@ -576,11 +575,11 @@ export default function Grades() {
 
             <button
               type="button"
-              onClick={handlePrintAllClassSheets}
-              disabled={!selectedClass || availableSubjects.length === 0}
+              onClick={handlePrintAllClassesSheets}
+              disabled={classesList.length === 0}
               style={{ background: "#0f172a", color: "white", padding: "9px 16px", borderRadius: "8px", border: "none", cursor: "pointer", fontWeight: "bold", display: "flex", alignItems: "center", gap: "8px" }}
             >
-              <Printer size={16} /> Imprimer toutes les matières
+              <Printer size={16} /> Imprimer toutes les classes
             </button>
 
             <button
@@ -594,10 +593,9 @@ export default function Grades() {
           </div>
         </div>
 
-
         <div
           id="grades-print"
-          className={`bulletin-print ${printBlankSheet ? "blank-print-sheet" : ""} ${printAllSubjects ? "no-print" : ""}`}
+          className={`bulletin-print ${printBlankSheet ? "blank-print-sheet" : ""} ${printAllClasses ? "no-print" : ""}`}
           style={{ background: "white", padding: "20px", maxWidth: "900px", margin: "0 auto", color: "black" }}
         >
           <div style={{ textAlign: "center", marginBottom: "20px" }}>
@@ -652,15 +650,13 @@ export default function Grades() {
           </div>
         </div>
 
-        {printAllSubjects && (
+        {printAllClasses && (
           <div className="print-only" style={{ display: "none" }}>
-            {availableSubjects.map((subj) => {
-              const subjectGrades = allClassGrades.filter(
-                (g) => String(g.subject_id) === String(subj.subject_id)
-              );
+            {classesList.map((className) => {
+              const sheetStudents = students.filter((s) => s.classe === className);
               return (
                 <div
-                  key={subj.id}
+                  key={className}
                   className={`bulletin-print sheet-page-break ${printBlankSheet ? "blank-print-sheet" : ""}`}
                   style={{ background: "white", padding: "20px", maxWidth: "900px", margin: "0 auto", color: "black" }}
                 >
@@ -671,9 +667,9 @@ export default function Grades() {
                     </div>
                     <h1 style={{ fontSize: "18px", fontWeight: "bold", margin: 0 }}>LYCÉE TECHNIQUE BETHEL</h1>
                     <h2 style={{ fontSize: "14px", margin: "4px 0", textTransform: "uppercase" }}>Fiche de notes</h2>
-                    <p style={{ fontSize: "13px", fontWeight: "bold", margin: 0 }}>CLASSE : {selectedClass}</p>
+                    <p style={{ fontSize: "13px", fontWeight: "bold", margin: 0 }}>CLASSE : {className}</p>
                     <p style={{ fontSize: "12px", margin: "4px 0 0 0", fontStyle: "italic" }}>
-                      Matière / Professeur : {subj.subjectName} / {subj.teacherName}
+                      Matière / Professeur : ....................
                     </p>
                   </div>
 
@@ -689,25 +685,16 @@ export default function Grades() {
                       </tr>
                     </thead>
                     <tbody>
-                      {classStudents.map((s) => {
-                        const g = subjectGrades.find((item) => String(item.student_id) === String(s.id));
-                        const vals = [g?.note_1, g?.note_2, g?.note_3].filter(
-                          (v) => v !== null && v !== undefined && v !== ""
-                        );
-                        const moy = vals.length
-                          ? (vals.reduce((acc, v) => acc + parseFloat(v), 0) / vals.length).toFixed(2)
-                          : "";
-                        return (
-                          <tr key={s.id}>
-                            <td style={{ border: "1px solid #000", padding: "6px", color: "#2563eb", fontWeight: "bold" }}>{s.matricule}</td>
-                            <td style={{ border: "1px solid #000", padding: "6px" }}>{s.nom} {s.prenom}</td>
-                            <td className="print-note-value" style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{g?.note_1 ?? ""}</td>
-                            <td className="print-note-value" style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{g?.note_2 ?? ""}</td>
-                            <td className="print-note-value" style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}>{g?.note_3 ?? ""}</td>
-                            <td className="print-note-value" style={{ border: "1px solid #000", padding: "6px", textAlign: "center", fontWeight: "bold" }}>{moy}</td>
-                          </tr>
-                        );
-                      })}
+                      {sheetStudents.map((s) => (
+                        <tr key={s.id}>
+                          <td style={{ border: "1px solid #000", padding: "6px", color: "#2563eb", fontWeight: "bold" }}>{s.matricule}</td>
+                          <td style={{ border: "1px solid #000", padding: "6px" }}>{s.nom} {s.prenom}</td>
+                          <td className="print-note-value" style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}></td>
+                          <td className="print-note-value" style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}></td>
+                          <td className="print-note-value" style={{ border: "1px solid #000", padding: "6px", textAlign: "center" }}></td>
+                          <td className="print-note-value" style={{ border: "1px solid #000", padding: "6px", textAlign: "center", fontWeight: "bold" }}></td>
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
 
